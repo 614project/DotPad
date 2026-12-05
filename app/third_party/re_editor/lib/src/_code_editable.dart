@@ -393,6 +393,18 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
     }
   }
 
+  /// DotPad: whether the composing range is a plain identifier ending at the caret.
+  bool _isComposingIdentifier() {
+    final CodeLineEditingController controller = widget.controller;
+    final TextRange composing = controller.composing;
+    final CodeLineSelection selection = controller.selection;
+    final String line = controller.codeLines[selection.extentIndex].text;
+    if (!composing.isValid || composing.end != selection.extentOffset || composing.end > line.length) {
+      return false;
+    }
+    return RegExp(r'^[A-Za-z0-9_]+$').hasMatch(line.substring(composing.start, composing.end));
+  }
+
   void _updateAutoCompleteState(bool isCodeLineChanged) {
     if (!mounted) {
       return;
@@ -411,7 +423,10 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
       autocompleteState.dismiss();
       return;
     }
-    if (widget.controller.isComposing || !widget.controller.selection.isCollapsed) {
+    // DotPad: Android keyboards (Gboard, Samsung Keyboard, ...) keep the word being typed as composing text
+    // even with autocorrect off. Prompts are still wanted for that word; only other compositions
+    // (e.g. Hangul syllables being assembled) hide them.
+    if ((widget.controller.isComposing && !_isComposingIdentifier()) || !widget.controller.selection.isCollapsed) {
       autocompleteState.dismiss();
       return;
     }
@@ -432,7 +447,20 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
       value: widget.controller.value,
       onAutocomplete: (value) {
         autocompleteState?.dismiss();
+        // DotPad: commit the keyboard's composing word first, so it does not re-apply it over the completion.
+        if (widget.controller.isComposing) {
+          widget.controller.clearComposing();
+        }
         final CodeLineSelection selection = widget.controller.selection;
+        if (value.apply != null) {
+          if (value.input.isNotEmpty) {
+            widget.controller.replaceSelection('', selection.copyWith(
+              baseOffset: selection.baseOffset - value.input.length,
+            ));
+          }
+          value.apply!(widget.controller);
+          return;
+        }
         widget.controller.replaceSelection(value.word, selection.copyWith(
           baseOffset: selection.baseOffset - value.input.length,
         ));

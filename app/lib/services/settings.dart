@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/snippets.dart';
 
 /// Where DotPad gets its compiler from.
 enum ServerMode {
@@ -56,6 +60,28 @@ class AppSettings extends ChangeNotifier {
 
   bool get sidebarVisible => _prefs.getBool('sidebarVisible') ?? true;
   set sidebarVisible(bool v) => _set('sidebarVisible', v);
+
+  /// Snippets the user registered (Settings → 코드 조각).
+  List<Snippet> get snippets => _snippets ??= _loadSnippets();
+  List<Snippet>? _snippets;
+
+  List<Snippet> _loadSnippets() {
+    final raw = _prefs.getString('snippets');
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final j in jsonDecode(raw) as List)
+          if (Snippet.fromJson(j) case final Snippet s) s,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  set snippets(List<Snippet> v) {
+    _snippets = List.unmodifiable(v);
+    _set('snippets', jsonEncode([for (final s in v) s.toJson()]));
+  }
 
   SharedPreferences get prefs => _prefs;
 

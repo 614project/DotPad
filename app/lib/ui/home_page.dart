@@ -69,7 +69,8 @@ class _HomePageState extends State<HomePage> {
         k(LogicalKeyboardKey.keyS): () => ws.active?.save(),
         k(LogicalKeyboardKey.keyB): () => settings.sidebarVisible = !settings.sidebarVisible,
         k(LogicalKeyboardKey.keyJ): () => setState(() => _panelVisible = !_panelVisible),
-        k(LogicalKeyboardKey.comma): () => showSettingsDialog(context, settings, widget.connection),
+        k(LogicalKeyboardKey.comma): () =>
+            showSettingsDialog(context, settings, widget.connection, session: widget.workspace.active),
         k(LogicalKeyboardKey.equal): () => settings.editorFontSize += 1,
         k(LogicalKeyboardKey.minus): () => settings.editorFontSize -= 1,
         k(LogicalKeyboardKey.tab): _cycleRecent,
@@ -359,7 +360,7 @@ class _TopBar extends StatelessWidget {
           ToolButton(
             icon: Icons.settings_outlined,
             tooltip: '설정 (Ctrl+,)',
-            onPressed: () => showSettingsDialog(context, settings, connection),
+            onPressed: () => showSettingsDialog(context, settings, connection, session: workspace.active),
           ),
         ],
       ),

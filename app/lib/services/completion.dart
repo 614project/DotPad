@@ -5,6 +5,8 @@ import 'package:re_editor/re_editor.dart';
 
 import '../core/language.dart';
 import '../core/protocol.dart';
+import '../core/snippets.dart';
+import 'snippet_navigator.dart';
 import 'workspace.dart';
 
 /// A completion candidate shown in the editor popup.
@@ -15,6 +17,25 @@ class ServerPrompt extends CodePrompt {
 
   @override
   CodeAutocompleteResult get autocomplete => CodeAutocompleteResult.fromWord(item.insertText);
+
+  @override
+  bool match(String input) => true;
+}
+
+/// A snippet in the completion list; choosing it inserts the expanded body and selects its first placeholder.
+class SnippetPrompt extends CodePrompt {
+  SnippetPrompt(this.snippet, this.navigator) : super(word: snippet.prefix);
+
+  final Snippet snippet;
+  final SnippetNavigator navigator;
+
+  @override
+  CodeAutocompleteResult get autocomplete => CodeAutocompleteResult(
+    input: '',
+    word: snippet.prefix,
+    selection: const TextSelection.collapsed(offset: 0),
+    apply: (controller) => navigator.insert(snippet, controller),
+  );
 
   @override
   bool match(String input) => true;
@@ -39,6 +60,9 @@ class CompletionEngine implements CodeAutocompletePromptsBuilder {
   final ChangeNotifier refresh = ChangeNotifier();
   _Cache? _cache;
   String? _pending;
+
+  /// Tab stops of the last inserted snippet.
+  final SnippetNavigator snippets = SnippetNavigator();
   final Map<String, Future<String>> _descriptions = {};
 
   static bool _isIdent(int c) =>
@@ -69,22 +93,56 @@ class CompletionEngine implements CodeAutocompletePromptsBuilder {
     if (afterDot && before.length >= 2 && RegExp(r'[0-9]\.$').hasMatch(before)) return null;
     if (_inCommentOrString(before, session.project.language)) return null;
 
+    final snippets = afterDot ? const <Snippet>[] : matchingSnippets(prefix);
     final key = '$line:$start:$before';
     final cache = _cache;
     if (cache != null && cache.key == key && prefix.startsWith(cache.prefix)) {
-      return _present(cache.items, prefix);
+      return _present(cache.items, prefix, snippets);
     }
     _request(key, prefix, line, col);
-    return null;
+    // Snippets need no server: show them right away.
+    return _present(const [], prefix, snippets);
   }
 
-  CodeAutocompleteEditingValue? _present(List<CompletionItem> items, String prefix) {
-    final ranked = rank(items, prefix);
-    if (ranked.isEmpty) return null;
-    if (ranked.length == 1 && ranked.first.insertText == prefix) return null;
+  /// Snippets for this project's language whose prefix starts with [prefix] (exact matches first).
+  List<Snippet> matchingSnippets(String prefix) {
+    if (prefix.isEmpty) return const [];
+    final lower = prefix.toLowerCase();
+    final lang = session.project.language;
+    final seen = <String>{};
+    final found = <Snippet>[];
+    // User snippets win over built-in ones with the same prefix.
+    for (final s in [...session.workspace.settings.snippets, ...builtinSnippets]) {
+      if (!s.appliesTo(lang) || !s.prefix.toLowerCase().startsWith(lower)) continue;
+      if (seen.add(s.prefix)) found.add(s);
+    }
+    found.sort((a, b) {
+      final ea = a.prefix == prefix ? 0 : 1;
+      final eb = b.prefix == prefix ? 0 : 1;
+      if (ea != eb) return ea.compareTo(eb);
+      return a.prefix.length.compareTo(b.prefix.length);
+    });
+    return found;
+  }
+
+  CodeAutocompleteEditingValue? _present(List<CompletionItem> items, String prefix, List<Snippet> snippets) {
+    var ranked = rank(items, prefix);
+    if (ranked.length == 1 && ranked.first.insertText == prefix) ranked = const [];
+    if (ranked.isEmpty && snippets.isEmpty) return null;
+    // Exact snippet prefixes first, then the server's prefix matches, the other snippets, and the fuzzy matches.
+    final lower = prefix.toLowerCase();
+    final head = ranked.takeWhile(
+      (i) => (i.insertText.isEmpty ? i.label : i.insertText).toLowerCase().startsWith(lower),
+    );
+    final headCount = head.length;
     return CodeAutocompleteEditingValue(
       input: prefix,
-      prompts: [for (final i in ranked.take(400)) ServerPrompt(i)],
+      prompts: [
+        for (final s in snippets.where((s) => s.prefix == prefix)) SnippetPrompt(s, this.snippets),
+        for (final i in ranked.take(headCount)) ServerPrompt(i),
+        for (final s in snippets.where((s) => s.prefix != prefix)) SnippetPrompt(s, this.snippets),
+        for (final i in ranked.skip(headCount).take(400)) ServerPrompt(i),
+      ],
       index: 0,
     );
   }

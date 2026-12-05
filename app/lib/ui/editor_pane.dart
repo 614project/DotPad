@@ -33,8 +33,13 @@ class EditorPane extends StatelessWidget {
     return CodeAutocomplete(
       promptsBuilder: session.completion,
       refreshListenable: session.completion.refresh,
-      viewBuilder: (context, notifier, onSelected) =>
-          CompletionPopup(notifier: notifier, onSelected: onSelected, engine: session.completion, fontSize: fontSize),
+      viewBuilder: (context, notifier, onSelected) => CompletionPopup(
+        notifier: notifier,
+        onSelected: onSelected,
+        engine: session.completion,
+        fontSize: fontSize,
+        maxWidth: MediaQuery.sizeOf(context).width - 16,
+      ),
       child: CodeEditor(
         key: ValueKey(session),
         controller: session.controller,
@@ -82,6 +87,12 @@ class EditorPane extends StatelessWidget {
         shortcutsActivatorsBuilder: const DotPadShortcuts(),
         shortcutOverrideActions: {
           CodeShortcutSaveIntent: CallbackAction<CodeShortcutSaveIntent>(onInvoke: (_) => session.save()),
+          CodeShortcutIndentIntent: CallbackAction<CodeShortcutIndentIntent>(
+            onInvoke: (_) {
+              if (!session.completion.snippets.next(session.controller)) session.controller.applyIndent();
+              return null;
+            },
+          ),
         },
       ),
     );
@@ -167,6 +178,7 @@ class CompletionPopup extends StatefulWidget implements PreferredSizeWidget {
     required this.onSelected,
     required this.engine,
     required this.fontSize,
+    this.maxWidth = double.infinity,
   });
 
   final ValueNotifier<CodeAutocompleteEditingValue> notifier;
@@ -174,16 +186,20 @@ class CompletionPopup extends StatefulWidget implements PreferredSizeWidget {
   final CompletionEngine engine;
   final double fontSize;
 
+  /// Phones: never wider than the screen.
+  final double maxWidth;
+
   static const double rowHeight = 28;
   static const int visibleRows = 9;
   static const double docHeight = 72;
 
-  bool get _hasDocs => engine.session.project.language != Language.fsharp;
+  bool get _hasDocs =>
+      engine.session.project.language != Language.fsharp || notifier.value.prompts.any((p) => p is SnippetPrompt);
 
   @override
   Size get preferredSize {
     final rows = math.min(notifier.value.prompts.length, visibleRows);
-    return Size(440, rows * rowHeight + 8 + (_hasDocs ? docHeight : 0));
+    return Size(math.min(440, maxWidth), rows * rowHeight + 8 + (_hasDocs ? docHeight : 0));
   }
 
   @override
@@ -200,7 +216,7 @@ class _CompletionPopupState extends State<CompletionPopup> {
   void initState() {
     super.initState();
     widget.notifier.addListener(_onChange);
-    _onChange();
+    _onChange(initial: true);
   }
 
   @override
@@ -211,7 +227,7 @@ class _CompletionPopupState extends State<CompletionPopup> {
     super.dispose();
   }
 
-  void _onChange() {
+  void _onChange({bool initial = false}) {
     final v = widget.notifier.value;
     if (v.prompts.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -226,8 +242,15 @@ class _CompletionPopupState extends State<CompletionPopup> {
         _scroll.jumpTo(bottom - _scroll.position.viewportDimension);
       }
     });
-    if (!widget._hasDocs) return;
     final prompt = v.prompts[v.index];
+    if (prompt is SnippetPrompt) {
+      _docTimer?.cancel();
+      _docFor = null;
+      _doc = prompt.snippet.expand().text;
+      if (!initial) setState(() {});
+      return;
+    }
+    if (!widget._hasDocs) return;
     if (prompt is! ServerPrompt || _docFor == prompt.item.label) return;
     _docTimer?.cancel();
     _docTimer = Timer(const Duration(milliseconds: 120), () async {
@@ -274,8 +297,10 @@ class _CompletionPopupState extends State<CompletionPopup> {
                     itemBuilder: (context, i) {
                       final prompt = value.prompts[i];
                       final item = prompt is ServerPrompt ? prompt.item : null;
+                      final snippet = prompt is SnippetPrompt ? prompt.snippet : null;
                       final selected = i == value.index;
-                      final kind = item?.kind ?? 'text';
+                      final kind = snippet != null ? 'snippet' : (item?.kind ?? 'text');
+                      final detail = snippet?.description ?? item?.detail ?? '';
                       return InkWell(
                         onTap: () => widget.onSelected(value.copyWith(index: i).autocomplete),
                         child: Container(
@@ -293,11 +318,11 @@ class _CompletionPopupState extends State<CompletionPopup> {
                                   style: TextStyle(fontSize: widget.fontSize * 0.9, color: c.text),
                                 ),
                               ),
-                              if (item != null && item.detail.isNotEmpty)
+                              if (detail.isNotEmpty)
                                 Padding(
                                   padding: const EdgeInsets.only(left: 8),
                                   child: Text(
-                                    item.detail,
+                                    detail,
                                     style: TextStyle(fontSize: widget.fontSize * 0.78, color: c.textFaint),
                                     maxLines: 1,
                                   ),
@@ -388,33 +413,39 @@ class MobileKeyBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = DotPadColors.of(context);
     final ctrl = session.controller;
-    return Container(
-      height: 42,
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
-      ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-        children: [
-          _key(context, Icons.undo, () => ctrl.undo()),
-          _key(context, Icons.redo, () => ctrl.redo()),
-          for (final k in _keys)
-            _textKey(context, k, () {
-              switch (k) {
-                case '⇥':
-                  ctrl.applyIndent();
-                case '←':
-                  ctrl.moveCursor(AxisDirection.left);
-                case '→':
-                  ctrl.moveCursor(AxisDirection.right);
-                default:
-                  ctrl.replaceSelection(k);
-              }
-              HapticFeedback.selectionClick();
-            }),
-        ],
+    // Part of the editor's tap region: tapping a key must not take focus away from the editor,
+    // which would close the on-screen keyboard.
+    return CodeEditorTapRegion(
+      child: Container(
+        height: 42,
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(top: BorderSide(color: c.border)),
+        ),
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          children: [
+            _key(context, Icons.undo, () => ctrl.undo()),
+            _key(context, Icons.redo, () => ctrl.redo()),
+            for (final k in _keys)
+              _textKey(context, k, () {
+                // Commit the keyboard's composing word first, or it would be re-applied around the inserted key.
+                if (ctrl.isComposing) ctrl.clearComposing();
+                switch (k) {
+                  case '⇥':
+                    if (!session.completion.snippets.next(ctrl)) ctrl.applyIndent();
+                  case '←':
+                    ctrl.moveCursor(AxisDirection.left);
+                  case '→':
+                    ctrl.moveCursor(AxisDirection.right);
+                  default:
+                    ctrl.replaceSelection(k);
+                }
+                HapticFeedback.selectionClick();
+              }),
+          ],
+        ),
       ),
     );
   }

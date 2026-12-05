@@ -151,6 +151,7 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
     }
 
     // _Trace.begin('updateEditingValue all');
+    final TextEditingValue oldValue = _remoteEditingValue!;
     TextEditingValue newValue = _remoteEditingValue!;
     bool smartChange = false;
     for (final TextEditingDelta delta in textEditingDeltas) {
@@ -174,8 +175,30 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
     // print('update selection ${newValue.selection}');
     // print('update composing ${newValue.composing}');
     if (newValue.usePrefix) {
-      if (newValue.selection.isCollapsed && newValue.selection.start == 0) {
+      final bool textChanged = newValue.text != oldValue.text;
+      if (!textChanged && newValue.selection.isCollapsed) {
+        // DotPad: only the caret moved (keyboard arrow keys, Gboard / Samsung Keyboard space-bar cursor drag).
+        // The keyboard sees the current line between two invisible markers; stepping onto a marker means
+        // "continue on the previous / next line", so the drag keeps going instead of deleting or stopping.
+        final int offset = newValue.selection.baseOffset;
+        if (offset <= 0) {
+          _moveToAdjacentLine(-1);
+          notifyListeners();
+          return;
+        }
+        if (newValue.endsWithSuffix && offset >= newValue.text.length) {
+          _moveToAdjacentLine(1);
+          notifyListeners();
+          return;
+        }
+      }
+      if (textChanged && newValue.selection.isCollapsed && newValue.selection.start == 0) {
+        // The leading marker was deleted: backspace at the start of the line.
         _controller.deleteBackward();
+      } else if (textChanged && oldValue.endsWithSuffix && !newValue.endsWithSuffix &&
+          newValue.text == oldValue.text.substring(0, oldValue.text.length - 1)) {
+        // DotPad: the trailing marker was deleted: forward delete at the end of the line.
+        _controller.deleteForward();
       } else {
         _controller.edit(newValue.removePrefixIfNecessary());
       }
@@ -347,6 +370,20 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
   }
 
   bool get _hasInputConnection => _textInputConnection?.attached ?? false;
+
+  /// DotPad: moves the caret to the end of the previous line (-1) or the start of the next line (1), then
+  /// tells the keyboard about the line it is on now.
+  void _moveToAdjacentLine(int direction) {
+    final int index = selection.extentIndex + direction;
+    if (index >= 0 && index < codeLines.length) {
+      selection = CodeLineSelection.collapsed(
+        index: index,
+        offset: direction < 0 ? codeLines[index].length : 0,
+      );
+      _controller.makeCursorVisible();
+    }
+    _updateRemoteEditingValueIfNeeded();
+  }
 
   void _onCodeEditingChanged() {
     _updateRemoteEditingValueIfNeeded();
@@ -693,10 +730,14 @@ class _ClosureSymbol {
 }
 
 const String _kPrefix = '\u200b';
+// DotPad: a matching marker after the line lets the keyboard move the caret past the end of the line.
+const String _kSuffix = '\u200b';
 
 extension _TextEditingValueExtension on TextEditingValue {
 
   bool get startWithPrefix => text.startsWith(_kPrefix);
+
+  bool get endsWithSuffix => text.length >= 2 && text.endsWith(_kSuffix);
 
   bool get usePrefix => kIsIOS || kIsAndroid;
 
@@ -705,7 +746,7 @@ extension _TextEditingValueExtension on TextEditingValue {
       return this;
     }
     return copyWith(
-      text: '$_kPrefix$text',
+      text: '$_kPrefix$text$_kSuffix',
       selection: selection.copyWith(
         baseOffset: selection.baseOffset + 1,
         extentOffset: selection.extentOffset + 1,
@@ -721,18 +762,33 @@ extension _TextEditingValueExtension on TextEditingValue {
     if (!usePrefix) {
       return this;
     }
-    if (!startWithPrefix) {
-      return this;
+    TextEditingValue value = this;
+    if (value.endsWithSuffix) {
+      final int length = value.text.length - 1;
+      value = value.copyWith(
+        text: value.text.substring(0, length),
+        selection: value.selection.copyWith(
+          baseOffset: min(length, value.selection.baseOffset),
+          extentOffset: min(length, value.selection.extentOffset),
+        ),
+        composing: value.composing.isValid ? TextRange(
+          start: min(length, value.composing.start),
+          end: min(length, value.composing.end)
+        ) : null
+      );
     }
-    return copyWith(
-      text: text.substring(1),
-      selection: selection.copyWith(
-        baseOffset: max(0, selection.baseOffset - 1),
-        extentOffset: max(0, selection.extentOffset - 1),
+    if (!value.startWithPrefix) {
+      return value;
+    }
+    return value.copyWith(
+      text: value.text.substring(1),
+      selection: value.selection.copyWith(
+        baseOffset: max(0, value.selection.baseOffset - 1),
+        extentOffset: max(0, value.selection.extentOffset - 1),
       ),
-      composing: composing.isValid ? TextRange(
-        start: max(0, composing.start - 1),
-        end: max(0, composing.end - 1)
+      composing: value.composing.isValid ? TextRange(
+        start: max(0, value.composing.start - 1),
+        end: max(0, value.composing.end - 1)
       ) : null
     );
   }

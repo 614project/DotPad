@@ -8,3 +8,11 @@ DotPad needs completion prompts that arrive asynchronously from the language ser
 - `CodeLineEditingController.fromTextWithSpanBuilder` creates a controller from text with a span builder
   (used to draw diagnostic squiggles).
 - Typing a quote directly before the same quote steps over it (like closing brackets already did).
+- Android / iOS keyboards: the line handed to the keyboard now has an invisible marker at both ends
+  (`_kPrefix`, `_kSuffix` in `_code_input.dart`). Caret-only updates that land on a marker (Gboard / Samsung
+  Keyboard space-bar cursor drag, keyboard arrow keys) move to the previous / next line instead of
+  deleting the line break or stopping; deleting the trailing marker is a forward delete.
+- Autocomplete prompts are shown while the keyboard composes an identifier (Android keyboards compose
+  every word), and accepting a prompt commits the composition first (`_code_editable.dart`).
+- The prompt overlay stays above the on-screen keyboard (`_code_autocomplete.dart`).
+- `CodeAutocompleteResult.apply` lets a prompt insert itself (DotPad's multi-line snippets).

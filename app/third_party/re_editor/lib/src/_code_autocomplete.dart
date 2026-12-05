@@ -290,6 +290,8 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
       _onAutocomplete?.call(result);
     });
     final Size screenSize =  MediaQuery.of(context).size;
+    // DotPad: keep the prompts above the on-screen keyboard.
+    final double visibleHeight = screenSize.height - MediaQuery.of(context).viewInsets.bottom;
     final double offsetX;
     if (position.dx + child.preferredSize.width > screenSize.width) {
       offsetX = screenSize.width - (position.dx + child.preferredSize.width);
@@ -297,7 +299,7 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
       offsetX = 0;
     }
     final double offsetY;
-    if (position.dy + child.preferredSize.height > screenSize.height) {
+    if (position.dy + child.preferredSize.height > visibleHeight) {
       offsetY = -child.preferredSize.height - lineHeight;
     } else {
       offsetY = 0;

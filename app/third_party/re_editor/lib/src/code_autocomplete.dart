@@ -146,7 +146,8 @@ class CodeAutocompleteResult {
   const CodeAutocompleteResult({
     required this.input,
     required this.word,
-    required this.selection
+    required this.selection,
+    this.apply,
   });
 
   factory CodeAutocompleteResult.fromWord(String word) {
@@ -167,6 +168,10 @@ class CodeAutocompleteResult {
 
   /// The new selection after the autocompletion.
   final TextSelection selection;
+
+  /// DotPad: inserts the completion itself (e.g. a multi-line snippet with placeholders) instead of
+  /// [word] / [selection]. Called after the typed [input] has been removed.
+  final void Function(CodeLineEditingController controller)? apply;
 
 }
 
@@ -202,6 +207,9 @@ class CodeAutocompleteEditingValue {
 
   CodeAutocompleteResult get autocomplete {
     final CodeAutocompleteResult result = prompts[index].autocomplete;
+    if (result.apply != null) {
+      return CodeAutocompleteResult(input: input, word: result.word, selection: result.selection, apply: result.apply);
+    }
     if (result.word.isEmpty) {
       return result;
     }

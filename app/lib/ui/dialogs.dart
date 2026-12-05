@@ -8,6 +8,7 @@ import '../services/connection.dart';
 import '../services/settings.dart';
 import '../services/workspace.dart';
 import 'common.dart';
+import 'snippets_dialog.dart';
 import 'theme.dart';
 
 Future<void> showNewProjectDialog(BuildContext context, Workspace ws, {String initialName = '', Language? language}) {
@@ -338,18 +339,25 @@ class _QuickSwitcherState extends State<_QuickSwitcher> {
   }
 }
 
-Future<void> showSettingsDialog(BuildContext context, AppSettings settings, ServerConnection connection) {
+/// [session] (the open project) gives the snippet manager its language and the editor's selection.
+Future<void> showSettingsDialog(
+  BuildContext context,
+  AppSettings settings,
+  ServerConnection connection, {
+  ProjectSession? session,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (context) => _SettingsDialog(settings: settings, connection: connection),
+    builder: (context) => _SettingsDialog(settings: settings, connection: connection, session: session),
   );
 }
 
 class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({required this.settings, required this.connection});
+  const _SettingsDialog({required this.settings, required this.connection, this.session});
 
   final AppSettings settings;
   final ServerConnection connection;
+  final ProjectSession? session;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -476,6 +484,31 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                 _switch(context, '자동 완성', s.autoCompletion, (v) => s.autoCompletion = v),
                 _switch(context, '입력하는 동안 문법 검사', s.liveDiagnostics, (v) => s.liveDiagnostics = v),
                 _switch(context, '자동 줄 바꿈', s.wordWrap, (v) => s.wordWrap = v),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '코드 조각${s.snippets.isEmpty ? '' : ' (내 코드 조각 ${s.snippets.length}개)'}',
+                        style: const TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        final session = widget.session;
+                        showSnippetsDialog(
+                          context,
+                          s,
+                          language: session?.project.language,
+                          selection: session == null || session.controller.selection.isCollapsed
+                              ? ''
+                              : session.controller.selectedText,
+                        );
+                      },
+                      icon: const Icon(Icons.content_paste, size: 16),
+                      label: const Text('관리'),
+                    ),
+                  ],
+                ),
                 _section(context, '글꼴'),
                 Text(
                   '본문: Outfit (ASCII) · SUIT (그 외 문자)\n콘솔: Consolas${!canLocal && info?.consolasAvailable != true ? ' (서버에 글꼴이 없으면 대체 글꼴 사용)' : ''}',
