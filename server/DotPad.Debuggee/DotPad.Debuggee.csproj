@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Linked into programs DotPad runs under the debugger: the instrumented code calls DotPad.Debugging.Dbg
+       at every statement, and Dbg talks to DotPad.Server over a loopback socket. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DotPad.Debugging</RootNamespace>
+    <IsTrimmable>false</IsTrimmable>
+  </PropertyGroup>
+
+</Project>

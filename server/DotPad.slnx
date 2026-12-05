@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="DotPad.Debuggee/DotPad.Debuggee.csproj" />
   <Project Path="DotPad.FSharp/DotPad.FSharp.fsproj" />
   <Project Path="DotPad.Server/DotPad.Server.csproj" />
 </Solution>

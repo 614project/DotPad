@@ -78,6 +78,15 @@ public sealed class LanguageHub
             var l => Roslyn(l).CompileAsync(code, version, outputPath, release, ct),
         };
 
+    /// <summary>Compiles for the debugger (C# and VB only).</summary>
+    public Task<(bool Success, DebugMap? Map, string? Error)> CompileForDebugAsync(string language, string code, string? version,
+        string outputPath, bool release, string debuggeePath, CancellationToken ct) =>
+        Normalize(language) switch
+        {
+            "fsharp" => Task.FromResult<(bool, DebugMap?, string?)>((false, null, "F# is not supported.")),
+            var l => Roslyn(l).CompileForDebugAsync(code, version, outputPath, release, debuggeePath, ct),
+        };
+
     /// <summary>JIT-compiles the hot paths of every language service in the background so the first
     /// keystroke and the first run do not pay for it.</summary>
     public async Task WarmUpAsync(CancellationToken ct)

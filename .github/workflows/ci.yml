@@ -40,6 +40,14 @@ jobs:
             $'#if DEBUG\nprintfn "debug"\n#else\nprintfn "release"\n#endif' release
           node scripts/smoke-run.mjs http://127.0.0.1:5199 csharp Release aot \
             'Console.WriteLine("native " + System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported);' "native False"
+      - name: Smoke test (debugger)
+        run: |
+          node scripts/smoke-debug.mjs http://127.0.0.1:5199 csharp \
+            $'for (var i = 0; i < 2; i++)\n    Console.WriteLine(Square(i));\n\nstatic int Square(int x)\n{\n    var y = x * x;\n    return y;\n}' \
+            2 "stepIn,stepOver,continue" "2:i=0,6:x=0,7:y=0,2:i=1"
+          node scripts/smoke-debug.mjs http://127.0.0.1:5199 vb \
+            $'Module Program\n    Sub Main()\n        Dim total = 0\n        For i = 1 To 2\n            total += i\n        Next\n    End Sub\nEnd Module' \
+            5 "stepOver,continue" "5:i=1,5:i=2"
 
   client:
     runs-on: ubuntu-latest

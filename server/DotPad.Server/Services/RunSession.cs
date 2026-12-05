@@ -2,16 +2,20 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 
 namespace DotPad.Server.Services;
 
 /// <summary>
 /// One program run over a WebSocket.
-/// Client → server: <c>{type:"run", language, languageVersion, code, stdin?, closeStdin?, configuration?, nativeAot?}</c>,
-/// then any number of <c>{type:"stdin", data}</c>, <c>{type:"eof"}</c> or <c>{type:"kill"}</c>.
-/// Server → client: <c>status</c>, <c>diagnostics</c>, <c>build</c> (Native AOT build output), <c>started</c>,
-/// <c>stdout</c>, <c>stderr</c>, <c>notice</c>, <c>exit</c>.
+/// Client → server: <c>{type:"run", language, languageVersion, code, stdin?, closeStdin?, configuration?, nativeAot?,
+/// debug?, breakpoints?}</c>, then any number of <c>{type:"stdin", data}</c>, <c>{type:"eof"}</c>, <c>{type:"kill"}</c>,
+/// and while debugging <c>{type:"debug", action}</c> (continue, stepIn, stepOver, stepOut, pause) and
+/// <c>{type:"breakpoints", lines}</c>.
+/// Server → client: <c>status</c>, <c>diagnostics</c>, <c>build</c> (Native AOT build output), <c>debug</c>
+/// (debugger state: on, unavailable, failed), <c>started</c>, <c>stdout</c>, <c>stderr</c>, <c>notice</c>,
+/// <c>stopped</c> / <c>continued</c> (debugger), <c>exit</c>.
 /// </summary>
 public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot, DotPadOptions options, string hookPath, ILogger log)
 {
@@ -20,6 +24,7 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
 
     readonly Channel<Message> _outbox = Channel.CreateUnbounded<Message>(new() { SingleReader = true });
     Process? _process;
+    DebugSession? _debug;
     Task? _input;
     long _outputChars;
     bool _limitHit;
@@ -39,6 +44,13 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
         /// <summary>"Debug" (default) or "Release".</summary>
         public string? Configuration { get; set; }
         public bool NativeAot { get; set; }
+
+        public bool Debug { get; set; }
+
+        /// <summary>Breakpoint lines (0-based), for "run" with debug and for "breakpoints".</summary>
+        public int[]? Breakpoints { get; set; }
+        public int[]? Lines { get; set; }
+        public string? Action { get; set; }
     }
 
     public async Task RunAsync(SemaphoreSlim runSlots, CancellationToken aborted)
@@ -71,7 +83,35 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
             }
 
             string? native = null;
-            if (first.NativeAot)
+            if (first.Debug)
+            {
+                if (language == "fsharp")
+                {
+                    Post(new("debug", "unavailable", new { reason = "fsharp" }));
+                }
+                else
+                {
+                    var debuggee = Path.Combine(AppContext.BaseDirectory, "DotPad.Debuggee.dll");
+                    var debugDll = Path.Combine(workDir, "Program.debug.dll");
+                    var (ok, map, error) = await hub.CompileForDebugAsync(language, first.Code, first.LanguageVersion, debugDll, release, debuggee, aborted);
+                    if (ok && map is not null)
+                    {
+                        File.Copy(debuggee, Path.Combine(workDir, "DotPad.Debuggee.dll"), true);
+                        File.Move(debugDll, dll, true);
+                        _debug = new DebugSession(map, first.Breakpoints ?? [],
+                            stopped => Post(new("stopped", null, stopped)),
+                            () => Post(new("continued")), log);
+                        Post(new("debug", "on"));
+                    }
+                    else
+                    {
+                        log.LogWarning("Debug instrumentation failed: {Error}", error);
+                        Post(new("debug", "failed", new { error }));
+                    }
+                }
+            }
+
+            if (first.NativeAot && _debug is null)
             {
                 if (!aot.Available)
                 {
@@ -123,6 +163,7 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
         finally
         {
             Kill();
+            if (_debug is not null) await _debug.DisposeAsync();
             _outbox.Writer.TryComplete();
             try { await sender; } catch { /* socket gone */ }
             if (socket.State == WebSocketState.Open)
@@ -168,6 +209,13 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
         psi.Environment["DOTNET_NOLOGO"] = "1";
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         psi.Environment["DOTNET_gcServer"] = "0";
+        if (_debug is not null)
+        {
+            psi.Environment["DOTPAD_DEBUG_PORT"] = _debug.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            psi.Environment["DOTPAD_DEBUG_KEY"] = _debug.Key;
+            psi.Environment["DOTPAD_DEBUG_LANG"] = LanguageHub.Normalize(request.Language);
+            _debug.Start();
+        }
         foreach (var key in new[] { "DOTPAD_TOKEN", "ASPNETCORE_URLS", "DOTNET_STARTUP_HOOKS_OLD" }) psi.Environment.Remove(key);
         if (options.RunMemoryMb > 0)
             psi.Environment["DOTNET_GCHeapHardLimit"] = ((long)options.RunMemoryMb * 1024 * 1024).ToString("X");
@@ -190,7 +238,28 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
         }
 
         using var timeout = new CancellationTokenSource();
-        if (options.RunTimeoutSeconds > 0) timeout.CancelAfter(TimeSpan.FromSeconds(options.RunTimeoutSeconds));
+        if (options.RunTimeoutSeconds > 0)
+        {
+            var limit = TimeSpan.FromSeconds(options.RunTimeoutSeconds);
+            if (_debug is null)
+            {
+                timeout.CancelAfter(limit);
+            }
+            else
+            {
+                // Time paused at a breakpoint does not count.
+                var debug = _debug;
+                _ = Task.Run(async () =>
+                {
+                    var started = Stopwatch.StartNew();
+                    while (!timeout.IsCancellationRequested && !aborted.IsCancellationRequested)
+                    {
+                        if (started.Elapsed - debug.PausedTime > limit) { try { timeout.Cancel(); } catch (ObjectDisposedException) { } return; }
+                        try { await Task.Delay(1000, aborted); } catch (OperationCanceledException) { return; }
+                    }
+                }, CancellationToken.None);
+            }
+        }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(aborted, timeout.Token);
 
         var stdout = PumpAsync(_process.StandardOutput, "stdout");
@@ -216,6 +285,12 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
                         Post(new("notice", "Stopped by user."));
                         Kill();
                         return;
+                    case "debug" when msg.Action is not null:
+                        _debug?.Command(msg.Action);
+                        break;
+                    case "breakpoints" when msg.Lines is not null:
+                        _debug?.SetBreakpoints(msg.Lines);
+                        break;
                 }
             }
         }, CancellationToken.None);
@@ -295,7 +370,9 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
                 await FlushAsync();
                 var payload = new Dictionary<string, object?> { ["type"] = m.Type };
                 if (m.Data is not null) payload["data"] = m.Data;
-                if (m.Extra is not null)
+                if (m.Extra is JsonObject json)
+                    foreach (var (name, value) in json) payload[name] = value?.DeepClone();
+                else if (m.Extra is not null)
                     foreach (var p in m.Extra.GetType().GetProperties()) payload[p.Name] = p.GetValue(m.Extra);
                 await SendAsync(payload, ct);
             }

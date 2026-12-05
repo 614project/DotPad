@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DotPad.FSharp\DotPad.FSharp.fsproj" />
+    <!-- Not used by the server itself: copied next to programs that run under the debugger. -->
+    <ProjectReference Include="..\DotPad.Debuggee\DotPad.Debuggee.csproj" />
   </ItemGroup>
 
 </Project>

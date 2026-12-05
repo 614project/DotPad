@@ -245,6 +245,33 @@ public sealed class RoslynLanguage
         return new CompileOutput(result.Success, ToInfos(result.Diagnostics, tree));
     }
 
+    /// <summary>Compiles the program instrumented for the debugger (see <see cref="DebugInstrumenter"/>), against
+    /// <paramref name="debuggeePath"/>. Errors here mean the instrumentation failed, not the user's code: compile
+    /// with <see cref="CompileAsync"/> first.</summary>
+    public async Task<(bool Success, DebugMap? Map, string? Error)> CompileForDebugAsync(string code, string? version, string outputPath,
+        bool release, string debuggeePath, CancellationToken ct)
+    {
+        var doc = GetDocument(code, version, release);
+        var compilation = (await doc.Project.GetCompilationAsync(ct).ConfigureAwait(false))!;
+        var tree = (await doc.GetSyntaxTreeAsync(ct).ConfigureAwait(false))!;
+        var model = compilation.GetSemanticModel(tree);
+        var (text, map) = IsCSharp ? DebugInstrumenter.InstrumentCSharp(model, ct) : DebugInstrumenter.InstrumentVisualBasic(model, ct);
+        if (Environment.GetEnvironmentVariable("DOTPAD_DEBUG_DUMP") is { Length: > 0 } dump) File.WriteAllText(dump, text.ToString());
+        var instrumented = compilation
+            .ReplaceSyntaxTree(tree, tree.WithChangedText(text))
+            .AddReferences(MetadataReference.CreateFromFile(debuggeePath));
+        instrumented = instrumented.WithOptions(instrumented.Options
+            .WithOptimizationLevel(OptimizationLevel.Debug)
+            .WithGeneralDiagnosticOption(ReportDiagnostic.Suppress));
+        await using var file = File.Create(outputPath);
+        var result = instrumented.Emit(file, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: ct);
+        if (result.Success) return (true, map, null);
+        var first = result.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
+        var line = first?.Location.GetLineSpan().StartLinePosition.Line ?? 0;
+        var source = text.Lines.Count > line ? text.Lines[line].ToString() : "";
+        return (false, null, $"{first}\n{source}");
+    }
+
     static int ToPosition(SourceText text, int line, int column)
     {
         if (line < 0) return 0;
