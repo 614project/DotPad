@@ -24,7 +24,7 @@ C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로
 |---|---|
 | 데스크톱 | 앱 번들에 들어 있는 .NET SDK 와 DotPad.Server 를 앱 시작과 동시에 띄움 (`127.0.0.1` 임의 포트, 앱 종료 시 함께 종료) |
 | 웹 | 웹 페이지를 내려준 DotPad 서버를 그대로 사용 |
-| Android | 원격 DotPad 서버 (설정에서 주소 입력, 또는 빌드할 때 기본 주소 지정) |
+| Android | 앱에 들어 있는 Android 용 .NET 11 런타임으로 기기에서 서버를 띄움 (arm64 · x86_64). 원격 서버도 선택 가능 |
 
 빠른 시작을 위해 클라이언트는 첫 화면을 그리기 전에 서버 프로세스를 먼저 띄우고, 서버는 `--desktop` 모드에서 약 1초 안에 요청을 받기 시작합니다.
 언어 서비스 예열(warm-up)은 백그라운드에서 진행되며, 예열 뒤 컴파일 + 실행은 보통 0.1~0.3초입니다.
@@ -33,7 +33,8 @@ C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로
 app/                Flutter 앱 (lib/: core · services · platform · ui)
 app/third_party/    수정한 re_editor (변경 사항: DOTPAD_CHANGES.md)
 server/             DotPad.Server (C#) · DotPad.FSharp (F# 언어 서비스)
-scripts/            데스크톱 · Android · 서버 빌드 스크립트
+scripts/            데스크톱 · Android · 서버 빌드 스크립트 (Android 용 .NET 준비: prepare-android-runtime.sh)
+app/android/dotnet/ Android 에서 .NET 을 띄우는 네이티브 호스트
 assets/             아이콘 원본
 Dockerfile          웹 배포 이미지 (웹 클라이언트 + 서버 + .NET SDK)
 ```
@@ -84,12 +85,20 @@ pwsh scripts/build-desktop.ps1 -Slim   # Windows       → dist\DotPad-windows-x
 
 ### Android
 
-Android 에서는 .NET SDK 를 실행할 수 없기 때문에 앱이 DotPad 서버(아래 웹 배포)에 접속해서 컴파일 · 실행합니다.
+Android 앱에는 .NET 11 이 들어 있어서 인터넷 없이 기기에서 바로 컴파일 · 실행합니다.
+
+- 런타임: Microsoft 가 배포하는 Android(bionic)용 CoreCLR (`Microsoft.NETCore.App.Runtime.linux-bionic-*`) + ASP.NET Core + 참조 어셈블리 + DotPad.Server,
+  그리고 NDK 로 빌드한 OpenSSL. 처음 실행할 때 앱 내부 저장소에 풀립니다 (약 300MB, 한 번만).
+- Android 는 앱 데이터 폴더의 파일을 실행하지 못하게 하므로, `dotnet exec` 역할을 하는 작은 네이티브 호스트
+  (`app/android/dotnet/dotpadhost.c`)를 `libdotpadhost.so` 로 넣어 네이티브 라이브러리 폴더에서 실행합니다.
+- .NET 이 32비트 ARM 용 런타임을 제공하지 않으므로 `armeabi-v7a` 기기에서는 원격 서버(설정)를 사용합니다.
 
 ```bash
-scripts/build-android.sh                               # dist/DotPad-android-*.apk
-scripts/build-android.sh https://dotpad.example.com    # 기본 서버 주소를 넣어서 빌드
+scripts/build-android.sh                               # dist/DotPad-android-{arm64-v8a,x86_64,armeabi-v7a}.apk
+scripts/build-android.sh https://dotpad.example.com    # 원격 서버 기본 주소도 넣어서 빌드
 ```
+
+필요한 것: Flutter, .NET 11 SDK, Android SDK + NDK. 런타임 준비만 따로 하려면 `scripts/prepare-android-runtime.sh`.
 
 서명 키를 쓰려면 `app/android/key.properties` 를 만듭니다 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). 없으면 디버그 키로 서명됩니다.
 

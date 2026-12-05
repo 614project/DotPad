@@ -478,7 +478,7 @@ class _ConnectionChip extends StatelessWidget {
       ConnectionStatus.connected => (c.success, '.NET ${connection.info?.runtimeVersion ?? ''}'),
       ConnectionStatus.starting => (
         c.warning,
-        connection.isLocal || platform.canHostLocalServer ? 'SDK 시작 중…' : '연결 중…',
+        connection.isLocal || platform.canHostLocalServer ? '.NET 시작 중…' : '연결 중…',
       ),
       ConnectionStatus.error => (c.error, '오프라인'),
       ConnectionStatus.idle => (c.textFaint, '대기'),

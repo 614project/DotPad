@@ -12,3 +12,4 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+.android-runtime/

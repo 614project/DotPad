@@ -106,7 +106,7 @@ class _SidebarState extends State<Sidebar> {
                       ),
                     ),
                   ),
-                  if (platform.canHostLocalServer)
+                  if (platform.canHostLocalServer && !platform.isMobilePlatform)
                     ToolButton(
                       icon: Icons.open_in_new,
                       size: 14,

@@ -1,9 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- DotPad compiles and runs code on a DotPad server. -->
+    <!-- The embedded .NET runtime listens on 127.0.0.1; remote DotPad servers are optional. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="DotPad"
         android:usesCleartextTraffic="true"
+        android:extractNativeLibs="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

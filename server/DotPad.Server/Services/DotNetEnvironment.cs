@@ -25,7 +25,10 @@ public sealed class DotNetEnvironment
         DotnetRoot = Environment.GetEnvironmentVariable("DOTPAD_DOTNET_ROOT") is { Length: > 0 } r
             ? r
             : Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", ".."));
-        HostPath = Path.Combine(DotnetRoot, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        // Android has no "dotnet" muxer in the runtime folder: the app ships its own host (see app/android/dotnet).
+        HostPath = Environment.GetEnvironmentVariable("DOTPAD_DOTNET_HOST") is { Length: > 0 } h
+            ? h
+            : Path.Combine(DotnetRoot, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
         RuntimeVersion = Path.GetFileName(runtimeDir);
         TargetFramework = $"net{Environment.Version.Major}.{Environment.Version.Minor}";
 
@@ -85,10 +88,20 @@ public sealed class DotNetEnvironment
             "tfm": "{{TargetFramework}}",
             "framework": { "name": "Microsoft.NETCore.App", "version": "{{RuntimeVersion}}" },
             "configProperties": {
-              "System.Globalization.Invariant": false,
+              "System.Globalization.Invariant": {{(IsAndroid ? "true" : "false")}},{{(IsAndroid ? AndroidProperties : "")}}
               "System.Runtime.TieredPGO": true
             }
           }
         }
+        """;
+
+    /// <summary>Running on the Android (bionic) build of .NET inside the DotPad app.</summary>
+    public static bool IsAndroid { get; } =
+        OperatingSystem.IsAndroid() || RuntimeInformation.RuntimeIdentifier.Contains("bionic", StringComparison.Ordinal);
+
+    // The bionic runtime has no ICU and no event tracing: CoreLib must not try to use either.
+    const string AndroidProperties = """
+
+              "System.Diagnostics.Tracing.EventSource.IsSupported": false,
         """;
 }

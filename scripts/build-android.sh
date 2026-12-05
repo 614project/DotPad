@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
-# Builds installable Android APKs. Android cannot host the .NET SDK, so the app talks to a DotPad server
-# (see README: "웹/서버 배포"). Optionally bake in a default server address:
+# Builds the Android app with .NET on board: C#, F# and VB.NET programs compile and run on the device.
 #
-#   scripts/build-android.sh https://dotpad.example.com
+#   scripts/build-android.sh                               # on-device .NET only
+#   scripts/build-android.sh https://dotpad.example.com    # also bake in a default remote server
 #
-# Output: dist/DotPad-android-*.apk
+# Output (one APK per ABI, each with its own runtime):
+#   dist/DotPad-android-arm64-v8a.apk     phones and tablets (on-device .NET)
+#   dist/DotPad-android-x86_64.apk        emulators, x86 Chromebooks (on-device .NET)
+#   dist/DotPad-android-armeabi-v7a.apk   old 32-bit ARM devices: .NET has no runtime for them, remote server only
+#
+# Requirements: Flutter, the .NET 11 SDK and the Android SDK with the NDK (see prepare-android-runtime.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFINE=()
 if [ -n "${1:-}" ]; then DEFINE=(--dart-define=DOTPAD_SERVER="$1"); fi
+
+"$ROOT/scripts/prepare-android-runtime.sh"
+
 cd "$ROOT/app"
 flutter pub get
-flutter build apk --release --split-per-abi "${DEFINE[@]}"
-flutter build apk --release "${DEFINE[@]}"
 mkdir -p "$ROOT/dist"
-for f in build/app/outputs/flutter-apk/app-*release.apk; do
-  name="$(basename "$f" .apk)"; name="${name#app-}"; name="${name%-release}"
-  cp "$f" "$ROOT/dist/DotPad-android-${name}.apk"
+for target in android-arm64:arm64-v8a android-x64:x86_64 android-arm:armeabi-v7a; do
+  platform="${target%%:*}"
+  abi="${target#*:}"
+  echo "==> $abi"
+  flutter build apk --release --target-platform "$platform" ${DEFINE[@]+"${DEFINE[@]}"}
+  cp build/app/outputs/flutter-apk/app-release.apk "$ROOT/dist/DotPad-android-$abi.apk"
 done
-ls -1 "$ROOT"/dist/DotPad-android-*.apk
+ls -lh "$ROOT"/dist/DotPad-android-*.apk

@@ -32,7 +32,7 @@ class ServerConnection extends ChangeNotifier {
   String get description {
     final c = client;
     if (c == null) return '연결 안 됨';
-    return isLocal ? '내장 .NET SDK' : c.baseUri.toString();
+    return isLocal ? '내장 .NET' : c.baseUri.toString();
   }
 
   /// Starts the embedded server as early as possible (called before the first frame).
@@ -53,16 +53,25 @@ class ServerConnection extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      // A build can ship with a default server: flutter build apk --dart-define=DOTPAD_SERVER=https://...
+      const buildDefault = String.fromEnvironment('DOTPAD_SERVER');
+      final configured = settings.serverUrl.isNotEmpty ? settings.serverUrl : buildDefault;
+      Uri? local;
+      if (settings.serverMode == ServerMode.auto && platform.canHostLocalServer) {
+        try {
+          _localStart ??= platform.startLocalServer(_log);
+          local = _localUri ??= await _localStart!;
+        } catch (_) {
+          _localStart = null; // let "다시 시도" start it again
+          // No embedded .NET here (e.g. a 32-bit Android device): use a configured server if there is one.
+          if (configured.isEmpty) rethrow;
+        }
+      }
       final Uri uri;
-      final remote = settings.serverMode == ServerMode.remote || !platform.canHostLocalServer;
-      if (!remote) {
-        _localStart ??= platform.startLocalServer(_log);
-        uri = _localUri ??= await _localStart!;
+      if (local != null) {
+        uri = local;
         isLocal = true;
       } else {
-        // A build can ship with a default server: flutter build apk --dart-define=DOTPAD_SERVER=https://...
-        const buildDefault = String.fromEnvironment('DOTPAD_SERVER');
-        final configured = settings.serverUrl.isNotEmpty ? settings.serverUrl : buildDefault;
         final fallback = platform.defaultServerUri;
         if (configured.isNotEmpty) {
           uri = Uri.parse(configured.contains('://') ? configured : 'http://$configured');

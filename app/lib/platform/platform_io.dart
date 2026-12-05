@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -103,7 +104,8 @@ class FileProjectStore implements ProjectStore {
   }
 }
 
-bool get canHostLocalServer => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+/// Desktop apps bundle the .NET SDK; the Android app bundles the .NET runtime for arm64 and x86_64 devices.
+bool get canHostLocalServer => Platform.isWindows || Platform.isLinux || Platform.isMacOS || Platform.isAndroid;
 
 bool get isMobilePlatform => Platform.isAndroid || Platform.isIOS;
 
@@ -111,13 +113,18 @@ Uri? get defaultServerUri => null;
 
 Process? _server;
 
-/// Starts the embedded DotPad.Server (bundled .NET SDK + server assembly) and returns its base URL.
+/// Starts the embedded DotPad.Server (bundled .NET + server assembly) and returns its base URL.
 Future<Uri> startLocalServer(void Function(String line) log) async {
-  final layout = _findServer();
+  final layout = Platform.isAndroid ? await _androidServer() : _findServer();
   if (layout == null) {
-    throw StateError('내장 .NET SDK 를 찾을 수 없습니다. (dotnet/ 및 server/ 폴더가 앱과 함께 있어야 합니다)');
+    throw StateError(
+      Platform.isAndroid
+          ? '이 기기에서는 내장 .NET 을 실행할 수 없습니다 (64비트 ARM · x86_64 기기만 지원). 설정에서 원격 DotPad 서버를 지정하세요.'
+          : '내장 .NET SDK 를 찾을 수 없습니다. (dotnet/ 및 server/ 폴더가 앱과 함께 있어야 합니다)',
+    );
   }
   final env = <String, String>{
+    ...layout.environment,
     'DOTNET_CLI_TELEMETRY_OPTOUT': '1',
     'DOTNET_NOLOGO': '1',
     'DOTNET_SKIP_FIRST_TIME_EXPERIENCE': '1',
@@ -129,7 +136,7 @@ Future<Uri> startLocalServer(void Function(String line) log) async {
   };
   final process = await Process.start(
     layout.host,
-    [layout.dll, '--desktop', '--parent-pid', '$pid'],
+    [if (layout.exec) 'exec', layout.dll, '--desktop', '--parent-pid', '$pid'],
     environment: env,
     workingDirectory: p.dirname(layout.dll),
   );
@@ -165,10 +172,37 @@ Future<void> revealInFileManager(String path) async {
 }
 
 class _ServerLayout {
-  _ServerLayout(this.host, this.dll, this.root);
+  _ServerLayout(this.host, this.dll, this.root, {this.exec = false, this.environment = const {}});
   final String host;
   final String dll;
   final String? root;
+
+  /// The host is DotPad's Android host, which takes `exec <app.dll>` like the dotnet muxer.
+  final bool exec;
+  final Map<String, String> environment;
+}
+
+const _runtimeChannel = MethodChannel('dotpad/runtime');
+
+/// Unpacks the bundled runtime on first start (MainActivity.kt) and describes how to launch the server.
+Future<_ServerLayout?> _androidServer() async {
+  final info = await _runtimeChannel.invokeMapMethod<String, String>('prepare');
+  if (info == null) return null;
+  final host = info['host']!;
+  return _ServerLayout(
+    host,
+    info['server']!,
+    info['dotnetRoot']!,
+    exec: true,
+    environment: {
+      'DOTPAD_DOTNET_HOST': host,
+      // OpenSSL (libssl.so / libcrypto.so) ships next to the runtime libraries.
+      'LD_LIBRARY_PATH': info['libraryPath']!,
+      'TMPDIR': info['tmp']!,
+      'HOME': info['home']!,
+      'DOTNET_SYSTEM_GLOBALIZATION_INVARIANT': '1',
+    },
+  );
 }
 
 _ServerLayout? _findServer() {

@@ -384,7 +384,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     final c = DotPadColors.of(context);
     final info = widget.connection.info;
     final canLocal = platform.canHostLocalServer;
-    final autoLabel = canLocal ? '내장 .NET SDK' : (platform.defaultServerUri != null ? '현재 서버' : '자동');
+    final autoLabel = canLocal ? '내장 .NET' : (platform.defaultServerUri != null ? '현재 서버' : '자동');
     return AlertDialog(
       title: const Text('설정', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
       content: SizedBox(

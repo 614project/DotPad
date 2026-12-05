@@ -13,6 +13,13 @@ val keyProperties = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// On-device .NET, prepared by scripts/prepare-android-runtime.sh. The native host goes in as a native library,
+// so the installer extracts it where Android allows executing it; each ABI's runtime archive goes in as an asset,
+// only for the ABIs being built (flutter build apk --target-platform android-arm64 → arm64 only).
+val dotnetOut = rootProject.file("dotnet/out")
+val dotnetAbis = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+val targetPlatforms = (project.findProperty("target-platform") as String?)?.split(",") ?: dotnetAbis.keys.toList()
+
 android {
     namespace = "dev.dotpad.dotpad"
     compileSdk = flutter.compileSdkVersion
@@ -46,6 +53,31 @@ android {
                 keyPassword = keyProperties.getProperty("keyPassword")
             }
         }
+    }
+
+    sourceSets.getByName("main") {
+        jniLibs.srcDir(dotnetOut.resolve("jniLibs"))
+        for ((platform, abi) in dotnetAbis) {
+            if (platform in targetPlatforms) assets.srcDir(dotnetOut.resolve("assets/$abi"))
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // Only native code for the ABIs being built (one APK per ABI, see scripts/build-android.sh): otherwise the
+            // installer may pick an ABI that has plugin libraries but no Flutter engine or .NET host.
+            if (project.hasProperty("target-platform") && !project.hasProperty("split-per-abi")) {
+                val abis = mapOf("android-arm" to "armeabi-v7a", "android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+                for ((platform, abi) in abis) {
+                    if (platform !in targetPlatforms) excludes += "lib/$abi/**"
+                }
+            }
+        }
+    }
+
+    androidResources {
+        noCompress += "zip"
     }
 
     buildTypes {

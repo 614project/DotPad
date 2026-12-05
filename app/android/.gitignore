@@ -13,3 +13,6 @@ key.properties
 **/*.keystore
 **/*.jks
 /build/
+
+# On-device .NET (scripts/prepare-android-runtime.sh)
+/dotnet/out/
