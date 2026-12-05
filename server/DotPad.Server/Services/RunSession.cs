@@ -1,0 +1,315 @@
+using System.Diagnostics;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace DotPad.Server.Services;
+
+/// <summary>
+/// One program run over a WebSocket.
+/// Client → server: <c>{type:"run", language, languageVersion, code, stdin?, closeStdin?}</c>, then any number of
+/// <c>{type:"stdin", data}</c>, <c>{type:"eof"}</c> or <c>{type:"kill"}</c>.
+/// Server → client: <c>status</c>, <c>diagnostics</c>, <c>started</c>, <c>stdout</c>, <c>stderr</c>, <c>notice</c>, <c>exit</c>.
+/// </summary>
+public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions options, string hookPath, ILogger log)
+{
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    static readonly UTF8Encoding Utf8 = new(false);
+
+    readonly Channel<Message> _outbox = Channel.CreateUnbounded<Message>(new() { SingleReader = true });
+    Process? _process;
+    Task? _input;
+    long _outputChars;
+    bool _limitHit;
+
+    sealed record Message(string Type, string? Data = null, object? Extra = null);
+
+    sealed class Request
+    {
+        public string? Type { get; set; }
+        public string? Language { get; set; }
+        public string? LanguageVersion { get; set; }
+        public string? Code { get; set; }
+        public string? Stdin { get; set; }
+        public bool CloseStdin { get; set; }
+        public string? Data { get; set; }
+    }
+
+    public async Task RunAsync(SemaphoreSlim runSlots, CancellationToken aborted)
+    {
+        var sender = Task.Run(() => SendLoopAsync(aborted), aborted);
+        string? workDir = null;
+        try
+        {
+            var first = await ReceiveAsync(aborted);
+            if (first?.Type != "run" || first.Code is null || first.Language is null)
+            {
+                Post(new("error", "Expected a 'run' message."));
+                return;
+            }
+
+            var language = LanguageHub.Normalize(first.Language);
+            workDir = Path.Combine(Path.GetTempPath(), "dotpad", "runs", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            var dll = Path.Combine(workDir, "Program.dll");
+
+            Post(new("status", "compiling"));
+            var sw = Stopwatch.StartNew();
+            var compiled = await hub.CompileAsync(language, first.Code, first.LanguageVersion, dll, aborted);
+            Post(new("diagnostics", null, new { diagnostics = compiled.Diagnostics, compileMs = sw.ElapsedMilliseconds }));
+            if (!compiled.Success)
+            {
+                Post(new("exit", null, new { code = (int?)null, compileFailed = true }));
+                return;
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(workDir, "Program.runtimeconfig.json"), hub.Environment.RuntimeConfigJson, aborted);
+            if (language == "fsharp") File.Copy(hub.Environment.FSharpCorePath, Path.Combine(workDir, "FSharp.Core.dll"), true);
+
+            if (!await runSlots.WaitAsync(TimeSpan.FromSeconds(30), aborted))
+            {
+                Post(new("error", "The server is busy. Try again in a moment."));
+                return;
+            }
+
+            try
+            {
+                await ExecuteAsync(workDir, dll, first, aborted);
+            }
+            finally
+            {
+                runSlots.Release();
+            }
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "Run failed");
+            Post(new("error", e.Message));
+        }
+        finally
+        {
+            Kill();
+            _outbox.Writer.TryComplete();
+            try { await sender; } catch { /* socket gone */ }
+            if (socket.State == WebSocketState.Open)
+            {
+                try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None); } catch { }
+            }
+            if (_input is not null)
+            {
+                try { await _input.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+            }
+            if (workDir is not null) _ = Task.Run(() => DeleteLater(workDir));
+        }
+    }
+
+    async Task ExecuteAsync(string workDir, string dll, Request request, CancellationToken aborted)
+    {
+        var psi = new ProcessStartInfo(hub.Environment.HostPath)
+        {
+            WorkingDirectory = workDir,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Utf8,
+            StandardErrorEncoding = Utf8,
+            StandardInputEncoding = Utf8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("exec");
+        psi.ArgumentList.Add(dll);
+        psi.Environment["DOTNET_STARTUP_HOOKS"] = hookPath;
+        psi.Environment["DOTNET_ROOT"] = hub.Environment.DotnetRoot;
+        psi.Environment["DOTNET_NOLOGO"] = "1";
+        psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        psi.Environment["DOTNET_gcServer"] = "0";
+        foreach (var key in new[] { "DOTPAD_TOKEN", "ASPNETCORE_URLS", "DOTNET_STARTUP_HOOKS_OLD" }) psi.Environment.Remove(key);
+        if (options.RunMemoryMb > 0)
+            psi.Environment["DOTNET_GCHeapHardLimit"] = ((long)options.RunMemoryMb * 1024 * 1024).ToString("X");
+
+        var sw = Stopwatch.StartNew();
+        _process = Process.Start(psi) ?? throw new InvalidOperationException("Could not start the program.");
+        Post(new("started"));
+
+        var stdin = _process.StandardInput;
+        stdin.AutoFlush = true;
+        var stdinOpen = true;
+        if (!string.IsNullOrEmpty(request.Stdin))
+        {
+            try { await stdin.WriteAsync(request.Stdin.Replace("\r\n", "\n")); } catch (IOException) { }
+        }
+        if (request.CloseStdin)
+        {
+            stdinOpen = false;
+            try { stdin.Close(); } catch (IOException) { }
+        }
+
+        using var timeout = new CancellationTokenSource();
+        if (options.RunTimeoutSeconds > 0) timeout.CancelAfter(TimeSpan.FromSeconds(options.RunTimeoutSeconds));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(aborted, timeout.Token);
+
+        var stdout = PumpAsync(_process.StandardOutput, "stdout");
+        var stderr = PumpAsync(_process.StandardError, "stderr");
+        _input = Task.Run(async () =>
+        {
+            while (true)
+            {
+                Request? msg;
+                try { msg = await ReceiveAsync(aborted); }
+                catch (Exception e) when (e is WebSocketException or OperationCanceledException) { msg = null; }
+                if (msg is null) { Kill(); return; }
+                switch (msg.Type)
+                {
+                    case "stdin" when stdinOpen && msg.Data is not null:
+                        try { await stdin.WriteAsync(msg.Data.Replace("\r\n", "\n")); } catch (IOException) { }
+                        break;
+                    case "eof" when stdinOpen:
+                        stdinOpen = false;
+                        try { stdin.Close(); } catch (IOException) { }
+                        break;
+                    case "kill":
+                        Post(new("notice", "Stopped by user."));
+                        Kill();
+                        return;
+                }
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            await _process.WaitForExitAsync(linked.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (timeout.IsCancellationRequested)
+                Post(new("notice", $"Time limit of {options.RunTimeoutSeconds} s exceeded; the program was stopped."));
+            Kill();
+            await _process.WaitForExitAsync(CancellationToken.None);
+        }
+
+        await Task.WhenAll(stdout, stderr);
+        sw.Stop();
+        var code = _process.ExitCode;
+        Post(new("exit", null, new { code, elapsedMs = sw.ElapsedMilliseconds, compileFailed = false }));
+    }
+
+    async Task PumpAsync(StreamReader reader, string kind)
+    {
+        var buffer = new char[8192];
+        try
+        {
+            int n;
+            while ((n = await reader.ReadAsync(buffer)) > 0)
+            {
+                if (_limitHit) continue;
+                if (options.MaxOutputChars > 0 && Interlocked.Add(ref _outputChars, n) > options.MaxOutputChars)
+                {
+                    _limitHit = true;
+                    Post(new("notice", $"Output limit of {options.MaxOutputChars:N0} characters exceeded; the program was stopped."));
+                    Kill();
+                    continue;
+                }
+                Post(new(kind, new string(buffer, 0, n)));
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+        }
+    }
+
+    void Post(Message message) => _outbox.Writer.TryWrite(message);
+
+    /// <summary>Single writer for the socket. Consecutive output chunks of the same stream are merged so a chatty
+    /// program produces a handful of large frames instead of thousands of tiny ones.</summary>
+    async Task SendLoopAsync(CancellationToken ct)
+    {
+        var reader = _outbox.Reader;
+        var pending = new StringBuilder();
+        string? pendingKind = null;
+
+        async Task FlushAsync()
+        {
+            if (pendingKind is null) return;
+            await SendAsync(new Dictionary<string, object?> { ["type"] = pendingKind, ["data"] = pending.ToString() }, ct);
+            pending.Clear();
+            pendingKind = null;
+        }
+
+        while (await reader.WaitToReadAsync(ct))
+        {
+            while (reader.TryRead(out var m))
+            {
+                if (m.Type is "stdout" or "stderr")
+                {
+                    if (pendingKind != m.Type || pending.Length > 64 * 1024) await FlushAsync();
+                    pendingKind = m.Type;
+                    pending.Append(m.Data);
+                    continue;
+                }
+
+                await FlushAsync();
+                var payload = new Dictionary<string, object?> { ["type"] = m.Type };
+                if (m.Data is not null) payload["data"] = m.Data;
+                if (m.Extra is not null)
+                    foreach (var p in m.Extra.GetType().GetProperties()) payload[p.Name] = p.GetValue(m.Extra);
+                await SendAsync(payload, ct);
+            }
+            await FlushAsync();
+        }
+    }
+
+    async Task SendAsync(object payload, CancellationToken ct)
+    {
+        if (socket.State != WebSocketState.Open) return;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, Json);
+        await socket.SendAsync(bytes, WebSocketMessageType.Text, true, ct);
+    }
+
+    async Task<Request?> ReceiveAsync(CancellationToken ct)
+    {
+        var buffer = new byte[16 * 1024];
+        using var ms = new MemoryStream();
+        while (true)
+        {
+            if (socket.State != WebSocketState.Open) return null;
+            var result = await socket.ReceiveAsync(buffer, ct);
+            if (result.MessageType == WebSocketMessageType.Close) return null;
+            ms.Write(buffer, 0, result.Count);
+            if (ms.Length > 8 * 1024 * 1024) throw new InvalidOperationException("Message too large.");
+            if (result.EndOfMessage) break;
+        }
+        return JsonSerializer.Deserialize<Request>(ms.GetBuffer().AsSpan(0, (int)ms.Length), Json);
+    }
+
+    void Kill()
+    {
+        try
+        {
+            if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+        }
+    }
+
+    static async Task DeleteLater(string dir)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(dir, true);
+                return;
+            }
+            catch
+            {
+                await Task.Delay(1000);
+            }
+        }
+    }
+}

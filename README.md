@@ -1,0 +1,137 @@
+# DotPad
+
+C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로스플랫폼 IDE입니다.
+파일 하나가 곧 프로젝트이며, 별도의 프로젝트 설정이나 패키지 설치 없이 `Ctrl+P` 로 프로젝트를 빠르게 오가며 작업합니다.
+
+- **언어**: C# · F# · VB.NET (.NET 11 SDK 내장)
+- **편집기**: 문법 강조, 자동 완성(문서 미리 보기 포함), 실시간 문법 검사(물결 밑줄 · 거터 표시 · 문제 목록), 찾기/바꾸기, 괄호·따옴표 자동 닫기
+- **언어 버전 선택**: C# 7.3 ~ 15 / preview, F# 4.6 ~ 11 / preview, VB 14 ~ 17.13
+- **콘솔**: 실행 중 그때그때 입력(대화형 stdin) 또는 미리 지정한 입력 데이터로 실행, 입력 종료(EOF), 강제 중지
+- **플랫폼**: Windows · macOS · Linux 데스크톱, Android, 웹(서버 배포)
+- **글꼴**: ASCII 는 Outfit, 그 외 문자(한글 등)는 SUIT, 콘솔은 Consolas
+
+## 구조
+
+```
+┌──────────── Flutter 클라이언트 (app/) ────────────┐        ┌──────── DotPad.Server (server/) ────────┐
+│ 데스크톱 · Android · 웹                           │  HTTP  │ ASP.NET Core (.NET 11)                   │
+│ 편집기(re_editor 기반) · 콘솔 · 프로젝트 관리      │ ─────▶ │ Roslyn (C#/VB) · F# Compiler Service     │
+│                                                   │   WS   │ 메모리 내 컴파일 → dotnet exec 로 실행    │
+└───────────────────────────────────────────────────┘        └──────────────────────────────────────────┘
+```
+
+| 실행 환경 | 서버 |
+|---|---|
+| 데스크톱 | 앱 번들에 들어 있는 .NET SDK 와 DotPad.Server 를 앱 시작과 동시에 띄움 (`127.0.0.1` 임의 포트, 앱 종료 시 함께 종료) |
+| 웹 | 웹 페이지를 내려준 DotPad 서버를 그대로 사용 |
+| Android | 원격 DotPad 서버 (설정에서 주소 입력, 또는 빌드할 때 기본 주소 지정) |
+
+빠른 시작을 위해 클라이언트는 첫 화면을 그리기 전에 서버 프로세스를 먼저 띄우고, 서버는 `--desktop` 모드에서 약 1초 안에 요청을 받기 시작합니다.
+언어 서비스 예열(warm-up)은 백그라운드에서 진행되며, 예열 뒤 컴파일 + 실행은 보통 0.1~0.3초입니다.
+
+```
+app/                Flutter 앱 (lib/: core · services · platform · ui)
+app/third_party/    수정한 re_editor (변경 사항: DOTPAD_CHANGES.md)
+server/             DotPad.Server (C#) · DotPad.FSharp (F# 언어 서비스)
+scripts/            데스크톱 · Android · 서버 빌드 스크립트
+assets/             아이콘 원본
+Dockerfile          웹 배포 이미지 (웹 클라이언트 + 서버 + .NET SDK)
+```
+
+## 사용법
+
+프로젝트는 데스크톱에서는 `문서/DotPad` 폴더(`DOTPAD_PROJECTS` 로 변경 가능)에 `이름.cs` / `.fs` / `.vb` 파일로 저장되고,
+언어 버전 · 미리 지정한 입력은 같은 폴더의 `.dotpad.json` 에 저장됩니다. 웹에서는 브라우저 저장소에 저장됩니다.
+
+| 단축키 | 동작 |
+|---|---|
+| `F5`, `Ctrl+Enter` | 실행 |
+| `Shift+F5` | 중지 |
+| `Ctrl+P` | 프로젝트 전환 (없는 이름이면 새로 만들기) |
+| `Ctrl+Tab` | 직전 프로젝트로 전환 |
+| `Ctrl+N` | 새 프로젝트 |
+| `Ctrl+S` | 저장 (자동 저장도 됨) |
+| `Ctrl+F` / `Ctrl+H` | 찾기 / 바꾸기 |
+| `Tab` / `Enter` | 자동 완성 선택 (입력하거나 `.` 을 치면 자동으로 표시) |
+| `Ctrl+B` | 사이드바 |
+| `Ctrl+J` | 콘솔 패널 |
+| `Ctrl+=` / `Ctrl+-` | 글꼴 크기 |
+| `Ctrl+,` | 설정 |
+| 콘솔에서 `Ctrl+D`, `Ctrl+Z` | 입력 종료(EOF) |
+
+macOS 에서는 `Ctrl` 대신 `Cmd` 도 쓸 수 있습니다.
+
+**입력 데이터**: 아래 패널의 `입력` 탭에서 스위치를 켜면 그 내용이 실행할 때 표준 입력으로 전달되고 끝에 EOF 가 보내집니다.
+끄면 실행 중 `콘솔` 탭 아래 입력 줄에서 직접 입력합니다.
+
+## 빌드
+
+필요한 것: [Flutter](https://flutter.dev) 3.50 이상, (서버 개발 시) .NET 11 SDK.
+데스크톱 빌드 스크립트는 .NET SDK 를 자동으로 내려받아 앱에 넣습니다.
+
+### 데스크톱
+
+```bash
+scripts/build-desktop.sh --slim        # Linux / macOS → dist/DotPad-linux-x64.tar.gz, dist/DotPad-macos-arm64.zip
+pwsh scripts/build-desktop.ps1 -Slim   # Windows       → dist\DotPad-windows-x64.zip
+```
+
+`--slim` 은 DotPad 에 필요한 것(런타임 + 참조 어셈블리)만 남기고 MSBuild · 템플릿 등을 뺍니다(Linux 기준 약 120MB 압축).
+빼지 않으면 앱 안의 `dotnet` 폴더를 일반 .NET SDK 로도 쓸 수 있습니다.
+
+개발 중에는 서버를 빌드해 두면(`dotnet build server/DotPad.slnx`) `flutter run -d linux|macos|windows` 로 실행한 앱이
+`server/DotPad.Server/bin/` 의 서버와 PATH 의 `dotnet` 을 찾아 사용합니다.
+
+### Android
+
+Android 에서는 .NET SDK 를 실행할 수 없기 때문에 앱이 DotPad 서버(아래 웹 배포)에 접속해서 컴파일 · 실행합니다.
+
+```bash
+scripts/build-android.sh                               # dist/DotPad-android-*.apk
+scripts/build-android.sh https://dotpad.example.com    # 기본 서버 주소를 넣어서 빌드
+```
+
+서명 키를 쓰려면 `app/android/key.properties` 를 만듭니다 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). 없으면 디버그 키로 서명됩니다.
+
+### 웹 / 서버 배포
+
+```bash
+docker compose up -d --build          # http://localhost:8080
+# 또는
+docker build -t dotpad . && docker run -p 8080:8080 dotpad
+```
+
+이미지 하나에 웹 클라이언트, DotPad.Server, .NET 11 SDK 가 들어 있습니다. Docker 없이 실행하려면 `scripts/run-server.sh [포트]`.
+같은 서버를 Android 앱과 다른 데스크톱 앱에서도 원격 서버로 쓸 수 있습니다(설정 → 컴파일 서버 → 원격 서버).
+
+| 환경 변수 / 옵션 | 기본값 (서버 / 데스크톱) | 설명 |
+|---|---|---|
+| `ASPNETCORE_URLS`, `--urls` | `http://0.0.0.0:8080` | 수신 주소 |
+| `DOTPAD_TOKEN`, `--token` | 없음 | 설정하면 모든 API 요청에 토큰 필요 (앱 설정의 `접속 토큰`) |
+| `DOTPAD_RUN_TIMEOUT`, `--run-timeout` | 120 / 0 | 실행 한 번의 제한 시간(초), 0 은 무제한 |
+| `DOTPAD_RUN_MEMORY_MB`, `--run-memory` | 512 / 0 | 사용자 프로그램 GC 힙 한도(MB) |
+| `DOTPAD_MAX_OUTPUT`, `--max-output` | 2000000 / 0 | 실행 한 번에 보내는 최대 출력 글자 수 |
+| `DOTPAD_MAX_RUNS` | 8 / 64 | 동시에 실행할 수 있는 프로그램 수 |
+| `DOTPAD_WEB_ROOT`, `--web-root` | `<서버>/wwwroot` | 웹 클라이언트 폴더 |
+| `DOTPAD_CONSOLAS` | 없음 | 브라우저 · Android 에 내려줄 Consolas 글꼴 파일 경로 |
+| `DOTPAD_DOTNET_ROOT` | 실행 중인 런타임 | 참조 어셈블리를 찾을 .NET 설치 위치 |
+
+> **보안**: DotPad 서버는 접속한 사람이 보낸 코드를 그대로 실행합니다. 공개된 곳에 배포할 때는 반드시
+> 컨테이너 격리와 자원 제한(`docker-compose.yml` 참고: 읽기 전용 파일 시스템, 권한 제거, 메모리 · CPU · 프로세스 수 제한),
+> HTTPS 리버스 프록시, `DOTPAD_TOKEN` 을 함께 사용하고, 필요하면 컨테이너의 외부 네트워크를 막으세요.
+
+### GitHub Actions
+
+- `CI` (`.github/workflows/ci.yml`): push · PR 마다 서버 빌드와 스모크 테스트, `dart format` · `flutter analyze` · 웹 빌드
+- `Release` (`.github/workflows/release.yml`): `v*` 태그를 push 하면 Windows · macOS · Linux 데스크톱, Android APK 를 빌드해
+  GitHub Release 에 올리고 Docker 이미지를 `ghcr.io/<owner>/dotpad` 에 올립니다. Actions 화면에서 직접 실행할 수도 있습니다.
+  Android 서명 키는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` 시크릿으로 넣습니다.
+
+## 글꼴과 라이선스
+
+- [Outfit](https://github.com/Outfitio/Outfit-Fonts) (SIL OFL 1.1): ASCII 범위(U+0020–U+007E)만 남긴 정적 400/500/600/700 굵기
+- [SUIT](https://github.com/sun-typeface/SUIT) (SIL OFL 1.1): Regular / Bold
+- **Consolas** 는 Microsoft 글꼴이라 함께 배포하지 않습니다. Windows 에서는 시스템 글꼴을 사용하고,
+  다른 플랫폼에서는 연결된 서버가 `DOTPAD_CONSOLAS` 로 글꼴을 제공하면(사용 권한이 있는 경우) 내려받아 쓰고, 없으면 대체 글꼴을 씁니다.
+- [re_editor](https://github.com/reqable/re-editor) (MIT): `app/third_party/re_editor` 에 수정본 포함
+- Roslyn (MIT), F# Compiler Service (MIT), .NET (MIT)

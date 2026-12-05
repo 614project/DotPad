@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.50.2
+  DOTNET_VERSION: 11.0.x
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - run: dotnet build server/DotPad.slnx -c Release
+      - name: Smoke test (diagnostics + run)
+        run: |
+          dotnet server/DotPad.Server/bin/Release/net11.0/DotPad.Server.dll --urls http://127.0.0.1:5199 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:5199/api/health && break; sleep 1; done
+          curl -fsS -X POST http://127.0.0.1:5199/api/diagnostics -H 'content-type: application/json' \
+            -d '{"language":"csharp","languageVersion":"latest","code":"int x = \"a\";"}' | tee /dev/stderr | grep -q CS0029
+
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - working-directory: app
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib
+          flutter analyze lib
+          flutter build web --release --no-wasm-dry-run

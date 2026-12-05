@@ -1,0 +1,7 @@
+**/bin
+**/obj
+**/.dart_tool
+**/build
+app/android/.gradle
+app/ios/Pods
+.git

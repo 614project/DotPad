@@ -1,0 +1,75 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Where DotPad gets its compiler from.
+enum ServerMode {
+  /// Desktop: the embedded server. Web: the server that served the page.
+  auto,
+
+  /// A DotPad server at [AppSettings.serverUrl].
+  remote,
+}
+
+class AppSettings extends ChangeNotifier {
+  AppSettings(this._prefs);
+
+  final SharedPreferences _prefs;
+
+  static Future<AppSettings> load() async => AppSettings(await SharedPreferences.getInstance());
+
+  ServerMode get serverMode => ServerMode.values.asNameMap()[_prefs.getString('serverMode')] ?? ServerMode.auto;
+  set serverMode(ServerMode v) => _set('serverMode', v.name);
+
+  String get serverUrl => _prefs.getString('serverUrl') ?? '';
+  set serverUrl(String v) => _set('serverUrl', v.trim());
+
+  String get token => _prefs.getString('token') ?? '';
+  set token(String v) => _set('token', v.trim());
+
+  double get editorFontSize => _prefs.getDouble('editorFontSize') ?? 15;
+  set editorFontSize(double v) => _set('editorFontSize', v.clamp(9, 32).toDouble());
+
+  double get consoleFontSize => _prefs.getDouble('consoleFontSize') ?? 14;
+  set consoleFontSize(double v) => _set('consoleFontSize', v.clamp(9, 32).toDouble());
+
+  ThemeMode get themeMode => ThemeMode.values.asNameMap()[_prefs.getString('themeMode')] ?? ThemeMode.dark;
+  set themeMode(ThemeMode v) => _set('themeMode', v.name);
+
+  bool get wordWrap => _prefs.getBool('wordWrap') ?? false;
+  set wordWrap(bool v) => _set('wordWrap', v);
+
+  bool get autoCompletion => _prefs.getBool('autoCompletion') ?? true;
+  set autoCompletion(bool v) => _set('autoCompletion', v);
+
+  bool get liveDiagnostics => _prefs.getBool('liveDiagnostics') ?? true;
+  set liveDiagnostics(bool v) => _set('liveDiagnostics', v);
+
+  String? get lastProject => _prefs.getString('lastProject');
+  set lastProject(String? v) => v == null ? _prefs.remove('lastProject') : _prefs.setString('lastProject', v);
+
+  double get sidebarWidth => _prefs.getDouble('sidebarWidth') ?? 240;
+  set sidebarWidth(double v) => _prefs.setDouble('sidebarWidth', v);
+
+  double get panelFraction => _prefs.getDouble('panelFraction') ?? 0.34;
+  set panelFraction(double v) => _prefs.setDouble('panelFraction', v);
+
+  bool get sidebarVisible => _prefs.getBool('sidebarVisible') ?? true;
+  set sidebarVisible(bool v) => _set('sidebarVisible', v);
+
+  SharedPreferences get prefs => _prefs;
+
+  void _set(String key, Object value) {
+    switch (value) {
+      case final String s:
+        _prefs.setString(key, s);
+      case final bool b:
+        _prefs.setBool(key, b);
+      case final double d:
+        _prefs.setDouble(key, d);
+      case final int i:
+        _prefs.setInt(key, i);
+    }
+    notifyListeners();
+  }
+}

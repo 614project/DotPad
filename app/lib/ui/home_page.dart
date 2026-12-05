@@ -1,0 +1,632 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/language.dart';
+import '../platform/platform.dart' as platform;
+import '../services/connection.dart';
+import '../services/settings.dart';
+import '../services/workspace.dart';
+import 'common.dart';
+import 'console_panel.dart';
+import 'dialogs.dart';
+import 'editor_pane.dart';
+import 'sidebar.dart';
+import 'theme.dart';
+
+class RunIntent extends Intent {
+  const RunIntent();
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key, required this.settings, required this.connection, required this.workspace});
+
+  final AppSettings settings;
+  final ServerConnection connection;
+  final Workspace workspace;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+enum _MobileView { code, console }
+
+class _HomePageState extends State<HomePage> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+  bool _panelVisible = true;
+  late double _sidebarWidth = widget.settings.sidebarWidth;
+  late double _panelFraction = widget.settings.panelFraction;
+  _MobileView _mobileView = _MobileView.code;
+
+  Workspace get ws => widget.workspace;
+  AppSettings get settings => widget.settings;
+
+  void _run() {
+    final s = ws.active;
+    if (s == null) return;
+    setState(() {
+      _panelVisible = true;
+      _mobileView = _MobileView.console;
+    });
+    s.run();
+  }
+
+  void _stop() => ws.active?.stop();
+
+  Map<ShortcutActivator, VoidCallback> get _bindings {
+    final map = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.f5): _run,
+      const SingleActivator(LogicalKeyboardKey.f5, shift: true): _stop,
+    };
+    for (final mod in [(control: true, meta: false), (control: false, meta: true)]) {
+      SingleActivator k(LogicalKeyboardKey key, {bool shift = false}) =>
+          SingleActivator(key, control: mod.control, meta: mod.meta, shift: shift);
+      map.addAll({
+        k(LogicalKeyboardKey.enter): _run,
+        k(LogicalKeyboardKey.keyP): () => showQuickSwitcher(context, ws),
+        k(LogicalKeyboardKey.keyN): () => showNewProjectDialog(context, ws),
+        k(LogicalKeyboardKey.keyS): () => ws.active?.save(),
+        k(LogicalKeyboardKey.keyB): () => settings.sidebarVisible = !settings.sidebarVisible,
+        k(LogicalKeyboardKey.keyJ): () => setState(() => _panelVisible = !_panelVisible),
+        k(LogicalKeyboardKey.comma): () => showSettingsDialog(context, settings, widget.connection),
+        k(LogicalKeyboardKey.equal): () => settings.editorFontSize += 1,
+        k(LogicalKeyboardKey.minus): () => settings.editorFontSize -= 1,
+        k(LogicalKeyboardKey.tab): _cycleRecent,
+      });
+    }
+    return map;
+  }
+
+  void _cycleRecent() {
+    final recent = ws.recent;
+    if (recent.length > 1) ws.open(recent[1]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([ws, settings, widget.connection]),
+      builder: (context, _) {
+        final wide = MediaQuery.sizeOf(context).width >= 760;
+        return CallbackShortcuts(
+          bindings: _bindings,
+          child: Scaffold(
+            key: _scaffold,
+            drawer: wide
+                ? null
+                : Drawer(
+                    width: 290,
+                    child: SafeArea(
+                      child: Sidebar(workspace: ws, onOpened: () => Navigator.of(context).maybePop()),
+                    ),
+                  ),
+            body: SafeArea(
+              child: Column(
+                children: [
+                  _TopBar(
+                    workspace: ws,
+                    connection: widget.connection,
+                    settings: settings,
+                    wide: wide,
+                    onMenu: () => wide
+                        ? settings.sidebarVisible = !settings.sidebarVisible
+                        : _scaffold.currentState?.openDrawer(),
+                    onRun: _run,
+                    onStop: _stop,
+                  ),
+                  if (widget.connection.status == ConnectionStatus.error)
+                    _ConnectionBanner(connection: widget.connection, settings: settings),
+                  Expanded(child: wide ? _wideBody() : _narrowBody()),
+                  if (wide && ws.active != null) _StatusBar(session: ws.active!, connection: widget.connection),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _editor() {
+    final s = ws.active;
+    if (s == null) {
+      if (!ws.loaded) return const SizedBox.shrink();
+      return Center(
+        child: PillButton(icon: Icons.add, label: '새 프로젝트', onPressed: () => showNewProjectDialog(context, ws)),
+      );
+    }
+    return EditorPane(session: s, fontSize: settings.editorFontSize, wordWrap: settings.wordWrap);
+  }
+
+  Widget _wideBody() {
+    final c = DotPadColors.of(context);
+    return Row(
+      children: [
+        if (settings.sidebarVisible) ...[
+          SizedBox(
+            width: _sidebarWidth,
+            child: Sidebar(workspace: ws),
+          ),
+          Splitter(
+            axis: Axis.horizontal,
+            onDrag: (dx) => setState(() => _sidebarWidth = (_sidebarWidth + dx).clamp(170, 480)),
+            onDragEnd: () => settings.sidebarWidth = _sidebarWidth,
+          ),
+        ],
+        Expanded(
+          // Not a LayoutBuilder: its builder is not re-run when only the active project changes.
+          child: Builder(
+            builder: (context) {
+              final available = MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical - 48 - 26;
+              final double panelHeight = (available * _panelFraction)
+                  .clamp(110.0, math.max(110.0, available - 120))
+                  .toDouble();
+              return Column(
+                children: [
+                  Expanded(
+                    child: Container(color: c.editor, child: _editor()),
+                  ),
+                  if (ws.active != null && _panelVisible) ...[
+                    Splitter(
+                      axis: Axis.vertical,
+                      onDrag: (dy) =>
+                          setState(() => _panelFraction = ((panelHeight - dy) / available).clamp(0.12, 0.8)),
+                      onDragEnd: () => settings.panelFraction = _panelFraction,
+                    ),
+                    SizedBox(
+                      height: panelHeight,
+                      child: BottomPanel(
+                        session: ws.active!,
+                        consoleFontSize: settings.consoleFontSize,
+                        onCollapse: () => setState(() => _panelVisible = false),
+                      ),
+                    ),
+                  ] else if (ws.active != null)
+                    _CollapsedPanelBar(session: ws.active!, onExpand: () => setState(() => _panelVisible = true)),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _narrowBody() {
+    final c = DotPadColors.of(context);
+    final s = ws.active;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Column(
+      children: [
+        Expanded(
+          child: IndexedStack(
+            index: _mobileView.index,
+            children: [
+              Container(color: c.editor, child: _editor()),
+              if (s != null)
+                BottomPanel(session: s, consoleFontSize: settings.consoleFontSize)
+              else
+                const SizedBox.shrink(),
+            ],
+          ),
+        ),
+        if (s != null && keyboard && _mobileView == _MobileView.code) MobileKeyBar(session: s),
+        if (!keyboard || _mobileView == _MobileView.console)
+          Container(
+            height: 50,
+            decoration: BoxDecoration(
+              color: c.surface,
+              border: Border(top: BorderSide(color: c.border)),
+            ),
+            child: Row(
+              children: [
+                _mobileTab(_MobileView.code, Icons.code, '코드'),
+                _mobileTab(_MobileView.console, Icons.terminal, s != null && s.isBusy ? '콘솔 •' : '콘솔'),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _mobileTab(_MobileView view, IconData icon, String label) {
+    final c = DotPadColors.of(context);
+    final selected = _mobileView == view;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _mobileView = view),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 20, color: selected ? c.accent : c.textMuted),
+            Text(label, style: TextStyle(fontSize: 11, color: selected ? c.accent : c.textMuted)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.workspace,
+    required this.connection,
+    required this.settings,
+    required this.wide,
+    required this.onMenu,
+    required this.onRun,
+    required this.onStop,
+  });
+
+  final Workspace workspace;
+  final ServerConnection connection;
+  final AppSettings settings;
+  final bool wide;
+  final VoidCallback onMenu;
+  final VoidCallback onRun;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final s = workspace.active;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.border)),
+      ),
+      child: Row(
+        children: [
+          ToolButton(
+            icon: wide ? Icons.view_sidebar_outlined : Icons.menu,
+            tooltip: wide ? '사이드바 (Ctrl+B)' : '프로젝트',
+            onPressed: onMenu,
+          ),
+          const SizedBox(width: 6),
+          if (wide) ...[const _Wordmark(), const SizedBox(width: 18)],
+          if (s != null)
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ListenableBuilder(
+                  listenable: s,
+                  builder: (context, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => showQuickSwitcher(context, workspace),
+                          child: Tooltip(
+                            message: '프로젝트 전환 (Ctrl+P)',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: c.surfaceHigh,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: c.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  LanguageBadge(s.project.language, size: 20),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      s.project.fileName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.unfold_more, size: 15, color: c.textFaint),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _VersionMenu(session: s, connection: connection, compact: !wide),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            const Spacer(),
+          if (wide) _ConnectionChip(connection: connection),
+          const SizedBox(width: 8),
+          if (s != null)
+            ListenableBuilder(
+              listenable: s,
+              builder: (context, _) => s.isBusy
+                  ? PillButton(icon: Icons.stop_rounded, label: wide ? '중지' : '', color: c.error, onPressed: onStop)
+                  : PillButton(
+                      icon: Icons.play_arrow_rounded,
+                      label: wide ? '실행' : '',
+                      color: c.success.withValues(alpha: 0.9),
+                      onPressed: connection.client == null ? null : onRun,
+                    ),
+            ),
+          const SizedBox(width: 4),
+          if (!wide)
+            ToolButton(icon: Icons.add, tooltip: '새 프로젝트', onPressed: () => showNewProjectDialog(context, workspace)),
+          ToolButton(
+            icon: Icons.settings_outlined,
+            tooltip: '설정 (Ctrl+,)',
+            onPressed: () => showSettingsDialog(context, settings, connection),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Wordmark extends StatelessWidget {
+  const _Wordmark();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [c.accent, const Color(0xFF38BDF8)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          alignment: Alignment.center,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'DotPad',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text, letterSpacing: -0.2),
+        ),
+      ],
+    );
+  }
+}
+
+class _VersionMenu extends StatelessWidget {
+  const _VersionMenu({required this.session, required this.connection, this.compact = false});
+
+  final ProjectSession session;
+  final ServerConnection connection;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final lang = session.project.language;
+    final versions = connection.info?.languages[lang.id]?.versions ?? lang.fallbackVersions;
+    return PopupMenuButton<String>(
+      tooltip: '언어 버전',
+      initialValue: session.project.languageVersion,
+      onSelected: session.setLanguageVersion,
+      position: PopupMenuPosition.under,
+      itemBuilder: (context) => [
+        for (final v in versions)
+          PopupMenuItem(
+            value: v,
+            height: 34,
+            child: Text(
+              _label(lang, v),
+              style: TextStyle(fontWeight: v == session.project.languageVersion ? FontWeight.w700 : FontWeight.w400),
+            ),
+          ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              compact ? _short(session.project.languageVersion) : _label(lang, session.project.languageVersion),
+              style: TextStyle(fontSize: 12.5, color: c.textMuted),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.arrow_drop_down, size: 16, color: c.textFaint),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _short(String v) => switch (v) {
+    'latest' => '최신',
+    'preview' => '미리',
+    _ => v,
+  };
+
+  static String _label(Language lang, String v) => switch (v) {
+    'latest' => '${lang.badge} 최신',
+    'preview' => '${lang.badge} 미리 보기',
+    _ => '${lang.badge} $v',
+  };
+}
+
+class _ConnectionChip extends StatelessWidget {
+  const _ConnectionChip({required this.connection});
+
+  final ServerConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final (Color color, String text) = switch (connection.status) {
+      ConnectionStatus.connected => (c.success, '.NET ${connection.info?.runtimeVersion ?? ''}'),
+      ConnectionStatus.starting => (
+        c.warning,
+        connection.isLocal || platform.canHostLocalServer ? 'SDK 시작 중…' : '연결 중…',
+      ),
+      ConnectionStatus.error => (c.error, '오프라인'),
+      ConnectionStatus.idle => (c.textFaint, '대기'),
+    };
+    return Tooltip(
+      message: connection.status == ConnectionStatus.connected ? connection.description : (connection.error ?? text),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(text, style: TextStyle(fontSize: 12, color: c.textMuted)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConnectionBanner extends StatelessWidget {
+  const _ConnectionBanner({required this.connection, required this.settings});
+
+  final ServerConnection connection;
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    return Container(
+      color: c.error.withValues(alpha: 0.12),
+      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off, size: 16, color: c.error),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(connection.error ?? '서버에 연결할 수 없습니다.', style: TextStyle(fontSize: 12.5, color: c.text)),
+          ),
+          TextButton(onPressed: connection.reconnect, child: const Text('다시 시도')),
+          TextButton(onPressed: () => showSettingsDialog(context, settings, connection), child: const Text('설정')),
+        ],
+      ),
+    );
+  }
+}
+
+class _CollapsedPanelBar extends StatelessWidget {
+  const _CollapsedPanelBar({required this.session, required this.onExpand});
+
+  final ProjectSession session;
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    return InkWell(
+      onTap: onExpand,
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(top: BorderSide(color: c.border)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.terminal, size: 14, color: c.textMuted),
+            const SizedBox(width: 8),
+            Text('콘솔 · 입력 · 문제  (Ctrl+J)', style: TextStyle(fontSize: 12, color: c.textMuted)),
+            const Spacer(),
+            Icon(Icons.keyboard_arrow_up, size: 16, color: c.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBar extends StatelessWidget {
+  const _StatusBar({required this.session, required this.connection});
+
+  final ProjectSession session;
+  final ServerConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final style = TextStyle(fontSize: 11.5, color: c.textMuted);
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final sel = session.controller.selection;
+        final d = session.diagnosticAtCaret;
+        return Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: c.surface,
+            border: Border(top: BorderSide(color: c.border)),
+          ),
+          child: Row(
+            children: [
+              InkWell(
+                onTap: () => session.setTab(BottomTab.problems),
+                child: Row(
+                  children: [
+                    Icon(Icons.cancel_outlined, size: 13, color: session.errorCount > 0 ? c.error : c.textFaint),
+                    const SizedBox(width: 3),
+                    Text('${session.errorCount}', style: style),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 13,
+                      color: session.warningCount > 0 ? c.warning : c.textFaint,
+                    ),
+                    const SizedBox(width: 3),
+                    Text('${session.warningCount}', style: style),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: d == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        '${d.id}: ${d.message.replaceAll('\n', ' ')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style.copyWith(color: d.severity.index == 0 ? c.error : c.warning),
+                      ),
+              ),
+              const SizedBox(width: 14),
+              Text('줄 ${sel.extentIndex + 1}, 열 ${sel.extentOffset + 1}', style: style),
+              const SizedBox(width: 14),
+              Text('${session.project.language.displayName} ${session.project.languageVersion}', style: style),
+              const SizedBox(width: 14),
+              Text('UTF-8', style: style),
+              if (connection.info?.sdkVersion != null) ...[
+                const SizedBox(width: 14),
+                Text('.NET SDK ${connection.info!.sdkVersion}', style: style),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

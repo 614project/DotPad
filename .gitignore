@@ -1,0 +1,14 @@
+# .NET
+server/**/bin/
+server/**/obj/
+*.user
+
+# Packaging output
+dist/
+.dotnet/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,25 @@
+services:
+  dotpad:
+    build: .
+    image: dotpad:latest
+    ports:
+      - "8080:8080"
+    environment:
+      # Uncomment to require a token (enter it in DotPad → 설정).
+      # DOTPAD_TOKEN: change-me
+      DOTPAD_RUN_TIMEOUT: "120"
+      DOTPAD_RUN_MEMORY_MB: "512"
+      DOTPAD_MAX_RUNS: "8"
+      # Serve Consolas to browsers if you are licensed to: mount the file and point to it.
+      # DOTPAD_CONSOLAS: /fonts/consola.ttf
+    # volumes:
+    #   - ./fonts:/fonts:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,exec
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 3g
+    cpus: 2.0
