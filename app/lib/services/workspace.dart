@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:re_editor/re_editor.dart';
 
@@ -13,7 +14,14 @@ import 'connection.dart';
 import 'project_store.dart';
 import 'settings.dart';
 
-enum RunPhase { idle, compiling, running }
+enum RunPhase {
+  idle,
+  compiling,
+
+  /// Native AOT build.
+  building,
+  running,
+}
 
 enum BottomTab { console, input, problems }
 
@@ -92,6 +100,18 @@ class ProjectSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setRelease(bool release) {
+    project.release = release;
+    workspace.store.saveMeta(project);
+    notifyListeners();
+  }
+
+  void setNativeAot(bool nativeAot) {
+    project.nativeAot = nativeAot;
+    workspace.store.saveMeta(project);
+    notifyListeners();
+  }
+
   void setStdin(String text) {
     project.stdin = text;
     workspace.store.saveMeta(project);
@@ -145,11 +165,22 @@ class ProjectSession extends ChangeNotifier {
     _diagSeq++;
 
     final usePreset = project.useStdin;
+    final info = workspace.connection.info;
+    var nativeAot = project.nativeAot;
     console.clear();
+    if (nativeAot && info != null && !info.nativeAot) {
+      nativeAot = false;
+      console.appendLine(
+        ConsoleKind.systemError,
+        'Native AOT 를 쓸 수 없어 JIT 로 실행합니다: ${nativeAotUnavailableText(info.nativeAotUnavailableReason)}',
+      );
+    }
     console.appendLine(
       ConsoleKind.system,
-      '▶ ${project.fileName}  ·  ${project.language.displayName} ${project.languageVersion}${usePreset ? '  ·  미리 지정한 입력 사용' : ''}',
+      '▶ ${project.fileName}  ·  ${project.language.displayName} ${project.languageVersion}  ·  ${project.configuration}'
+      '${nativeAot ? '  ·  Native AOT' : ''}${usePreset ? '  ·  미리 지정한 입력 사용' : ''}',
     );
+    int? buildMs;
     phase = RunPhase.compiling;
     stdinOpen = false;
     lastExitCode = null;
@@ -162,13 +193,27 @@ class ProjectSession extends ChangeNotifier {
       code: controller.text,
       stdin: usePreset ? project.stdin : null,
       closeStdin: usePreset,
+      configuration: project.configuration,
+      nativeAot: nativeAot,
     );
     _run = handle;
     await for (final e in handle.events) {
       if (!identical(_run, handle)) break;
       switch (e) {
+        case RunStatus(phase: 'building'):
+          phase = RunPhase.building;
+          console.appendLine(ConsoleKind.system, '⚙ Native AOT 빌드 중… (처음 한 번은 패키지를 내려받느라 오래 걸릴 수 있습니다)');
+          notifyListeners();
+        case RunStatus(phase: 'built', buildMs: final ms?, :final success):
+          if (success) {
+            console.appendLine(ConsoleKind.system, '✓ 네이티브 빌드 ${(ms / 1000).toStringAsFixed(1)} 초');
+            buildMs = ms;
+          }
         case RunStatus():
           break;
+        case RunBuildOutput(:final text):
+          final isError = RegExp(r'\berror\b', caseSensitive: false).hasMatch(text);
+          console.appendLine(isError ? ConsoleKind.systemError : ConsoleKind.system, '  $text');
         case RunDiagnostics(:final diagnostics, :final compileMs):
           lastCompileMs = compileMs;
           _setDiagnostics(diagnostics);
@@ -180,8 +225,10 @@ class ProjectSession extends ChangeNotifier {
           console.append(isError ? ConsoleKind.stderr : ConsoleKind.stdout, text);
         case RunNotice(:final text, :final isError):
           console.appendLine(isError ? ConsoleKind.systemError : ConsoleKind.system, text);
-        case RunExit(:final code, :final elapsedMs, :final compileFailed):
-          if (compileFailed) {
+        case RunExit(:final code, :final elapsedMs, :final compileFailed, :final buildFailed):
+          if (buildFailed) {
+            console.appendLine(ConsoleKind.systemError, '✕ Native AOT 빌드 실패');
+          } else if (compileFailed) {
             final errors = diagnostics.where((d) => d.severity == Severity.error).toList();
             console.appendLine(ConsoleKind.systemError, '✕ 빌드 실패 — 오류 ${errors.length}개');
             for (final d in errors.take(20)) {
@@ -195,7 +242,8 @@ class ProjectSession extends ChangeNotifier {
             lastRunMs = elapsedMs;
             console.appendLine(
               code == 0 ? ConsoleKind.success : ConsoleKind.systemError,
-              '■ 종료 코드 $code  ·  ${elapsedMs ?? 0} ms${lastCompileMs != null ? '  ·  빌드 $lastCompileMs ms' : ''}',
+              '■ 종료 코드 $code  ·  ${elapsedMs ?? 0} ms${lastCompileMs != null ? '  ·  컴파일 $lastCompileMs ms' : ''}'
+              '${buildMs != null ? '  ·  네이티브 빌드 ${(buildMs / 1000).toStringAsFixed(1)} 초' : ''}',
             );
           }
       }
@@ -359,6 +407,20 @@ class ProjectSession extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Why a server cannot build with Native AOT, for people.
+String nativeAotUnavailableText(String? reason) => switch (reason) {
+  'android' => 'Android 에서는 지원되지 않습니다',
+  'no-sdk' => '.NET SDK(MSBuild)가 없습니다',
+  'no-toolchain' => switch (defaultTargetPlatform) {
+    TargetPlatform.windows => 'Visual Studio 의 "C++를 사용한 데스크톱 개발" 구성 요소가 필요합니다',
+    TargetPlatform.macOS => 'Xcode 명령줄 도구가 필요합니다 (xcode-select --install)',
+    _ => 'clang (또는 gcc) 과 zlib 개발 패키지가 필요합니다',
+  },
+  'disabled' => '서버에서 꺼져 있습니다 (DOTPAD_NATIVE_AOT=0)',
+  'old-server' => '서버가 Native AOT 를 지원하지 않는 버전입니다',
+  _ => '지원되지 않습니다',
+};
 
 /// The set of projects and the active one.
 class Workspace extends ChangeNotifier {

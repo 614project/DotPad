@@ -36,16 +36,30 @@ RUN RID="linux-$(echo ${TARGETARCH:-amd64} | sed 's/amd64/x64/')" \
        -p:PublishReadyToRun=true -o /out
 
 # ---------------------------------------------------------------- runtime
-# The SDK image provides the runtime, ASP.NET Core and the reference assemblies programs compile against.
+# The SDK image provides the runtime, ASP.NET Core and the reference assemblies programs compile against,
+# and (with clang) Native AOT builds. Set DOTPAD_NATIVE_AOT=0 to turn those off on busy shared servers.
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION}
+ARG TARGETARCH
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    DOTNET_CLI_HOME=/tmp \
+    HOME=/tmp \
+    NUGET_PACKAGES=/opt/nuget \
     ASPNETCORE_URLS=http://+:8080 \
     DOTPAD_RUN_TIMEOUT=120 \
     DOTPAD_RUN_MEMORY_MB=512 \
     DOTPAD_MAX_OUTPUT=2000000 \
     DOTPAD_MAX_RUNS=8
+RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 dotpad
+# Fetch the Native AOT compiler packages (and FSharp.Core) now, so the container needs no NuGet access
+# and works with a read-only file system.
+RUN RID="linux-$(echo ${TARGETARCH:-amd64} | sed 's/amd64/x64/')" && mkdir -p /opt/nuget /tmp/warm && cd /tmp/warm \
+    && dotnet new console -lang 'C#' -o cs >/dev/null && dotnet restore cs -r "$RID" -p:PublishAot=true \
+    && dotnet new console -lang 'F#' -o fs >/dev/null && dotnet restore fs -r "$RID" -p:PublishAot=true \
+    && cd / && rm -rf /tmp/warm /tmp/.dotnet /tmp/NuGetScratch* && chown -R dotpad /opt/nuget
 WORKDIR /app
 COPY --from=server /out ./
 COPY --from=web /src/app/build/web ./wwwroot

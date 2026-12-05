@@ -70,11 +70,12 @@ public sealed class LanguageHub
             var l => Roslyn(l).DescribeAsync(code, version, line, column, label, ct),
         };
 
-    public Task<CompileOutput> CompileAsync(string language, string code, string? version, string outputPath, CancellationToken ct) =>
+    /// <summary>Compiles to an assembly; <paramref name="release"/> optimizes and leaves DEBUG undefined.</summary>
+    public Task<CompileOutput> CompileAsync(string language, string code, string? version, string outputPath, bool release, CancellationToken ct) =>
         Normalize(language) switch
         {
-            "fsharp" => _fsharp.Value.CompileAsync(code, version ?? "latest", outputPath, ct),
-            var l => Roslyn(l).CompileAsync(code, version, outputPath, ct),
+            "fsharp" => _fsharp.Value.CompileAsync(code, version ?? "latest", outputPath, release, ct),
+            var l => Roslyn(l).CompileAsync(code, version, outputPath, release, ct),
         };
 
     /// <summary>JIT-compiles the hot paths of every language service in the background so the first
@@ -96,7 +97,7 @@ public sealed class LanguageHub
             {
                 await DiagnoseAsync(lang, code, null, ct);
                 await CompleteAsync(lang, code, null, 1, 0, ct);
-                await CompileAsync(lang, code, null, Path.Combine(dir, $"{lang}.dll"), ct);
+                await CompileAsync(lang, code, null, Path.Combine(dir, $"{lang}.dll"), false, ct);
                 _log.LogInformation("Warmed up {Language} in {Elapsed} ms", lang, sw.ElapsedMilliseconds);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)

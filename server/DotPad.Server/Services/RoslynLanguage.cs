@@ -25,6 +25,18 @@ public sealed class RoslynLanguage
         global using global::System.Threading.Tasks;
         """;
 
+    /// <summary>C# 10+ gets the SDK's implicit global usings.</summary>
+    public static bool UsesImplicitUsings(string? version) => EffectiveCSharp(version) >= CS.LanguageVersion.CSharp10;
+
+    /// <summary>C# 8+ compiles with nullable reference types enabled, like a new SDK project.</summary>
+    public static bool UsesNullable(string? version) => EffectiveCSharp(version) >= CS.LanguageVersion.CSharp8;
+
+    static CS.LanguageVersion EffectiveCSharp(string? version) =>
+        CS.LanguageVersionFacts.MapSpecifiedToEffectiveVersion(
+            CS.LanguageVersionFacts.TryParse(string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim(), out var lv) ? lv : CS.LanguageVersion.Latest);
+
+    public static IReadOnlyList<string> VisualBasicImports => VbImports;
+
     static readonly string[] VbImports =
     [
         "Microsoft.VisualBasic", "System", "System.Collections", "System.Collections.Generic",
@@ -67,16 +79,17 @@ public sealed class RoslynLanguage
         return ["latest", .. numbered];
     }
 
-    Document GetDocument(string code, string? version)
+    Document GetDocument(string code, string? version, bool release = false)
     {
-        var key = string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim().ToLowerInvariant();
+        var normalized = string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim().ToLowerInvariant();
+        var key = release ? normalized + "|release" : normalized;
         if (!_documents.TryGetValue(key, out var docId))
         {
             lock (_gate)
             {
                 if (!_documents.TryGetValue(key, out docId))
                 {
-                    docId = CreateProject(key);
+                    docId = CreateProject(normalized, release);
                     _documents[key] = docId;
                 }
             }
@@ -85,8 +98,9 @@ public sealed class RoslynLanguage
         return _workspace.CurrentSolution.WithDocumentText(docId, SourceText.From(code, System.Text.Encoding.UTF8)).GetDocument(docId)!;
     }
 
-    DocumentId CreateProject(string version)
+    DocumentId CreateProject(string version, bool release)
     {
+        var optimization = release ? OptimizationLevel.Release : OptimizationLevel.Debug;
         var projectId = ProjectId.CreateNewId();
         ParseOptions parse;
         CompilationOptions compilation;
@@ -97,10 +111,10 @@ public sealed class RoslynLanguage
             if (!CS.LanguageVersionFacts.TryParse(version, out var lv)) lv = CS.LanguageVersion.Latest;
             var effective = CS.LanguageVersionFacts.MapSpecifiedToEffectiveVersion(lv);
             parse = new CS.CSharpParseOptions(lv, DocumentationMode.Parse,
-                preprocessorSymbols: PreprocessorSymbols());
+                preprocessorSymbols: PreprocessorSymbols(release));
             compilation = new CS.CSharpCompilationOptions(OutputKind.ConsoleApplication,
                 allowUnsafe: true,
-                optimizationLevel: OptimizationLevel.Debug,
+                optimizationLevel: optimization,
                 warningLevel: 9999,
                 nullableContextOptions: effective >= CS.LanguageVersion.CSharp8 ? NullableContextOptions.Enable : NullableContextOptions.Disable,
                 specificDiagnosticOptions: new Dictionary<string, ReportDiagnostic>
@@ -115,7 +129,7 @@ public sealed class RoslynLanguage
             var lv = VB.LanguageVersion.Latest;
             if (!VB.LanguageVersionFacts.TryParse(version, ref lv)) lv = VB.LanguageVersion.Latest;
             parse = new VB.VisualBasicParseOptions(lv, DocumentationMode.Parse,
-                preprocessorSymbols: PreprocessorSymbols().Select(s => new KeyValuePair<string, object>(s, true))
+                preprocessorSymbols: PreprocessorSymbols(release).Select(s => new KeyValuePair<string, object>(s, true))
                     .Append(new("_MyType", "Empty")));
             compilation = new VB.VisualBasicCompilationOptions(OutputKind.ConsoleApplication,
                 globalImports: VB.GlobalImport.Parse(VbImports),
@@ -123,7 +137,7 @@ public sealed class RoslynLanguage
                 optionInfer: true,
                 optionExplicit: true,
                 optionCompareText: false,
-                optimizationLevel: OptimizationLevel.Debug,
+                optimizationLevel: optimization,
                 specificDiagnosticOptions: new[] { "41999", "42016", "42017", "42018", "42019", "42020", "42021", "42022", "42032", "42036" }
                     .ToDictionary(id => "BC" + id, _ => ReportDiagnostic.Suppress));
         }
@@ -131,7 +145,7 @@ public sealed class RoslynLanguage
         var ext = IsCSharp ? ".cs" : ".vb";
         var docId = DocumentId.CreateNewId(projectId);
         var solution = _workspace.CurrentSolution
-            .AddProject(ProjectInfo.Create(projectId, VersionStamp.Create(), $"Program-{Id}-{version}", "Program", LanguageName,
+            .AddProject(ProjectInfo.Create(projectId, VersionStamp.Create(), $"Program-{Id}-{version}{(release ? "-release" : "")}", "Program", LanguageName,
                 compilationOptions: compilation, parseOptions: parse, metadataReferences: _env.References))
             .AddDocument(docId, "Program" + ext, SourceText.From("", System.Text.Encoding.UTF8), filePath: "Program" + ext);
         foreach (var (name, text) in extraDocs)
@@ -140,10 +154,12 @@ public sealed class RoslynLanguage
         return docId;
     }
 
-    static string[] PreprocessorSymbols()
+    /// <summary>The symbols the SDK defines for a console app (DEBUG only in the Debug configuration).</summary>
+    internal static string[] PreprocessorSymbols(bool release)
     {
         var major = Environment.Version.Major;
-        var symbols = new List<string> { "DEBUG", "TRACE", "NET", "NETCOREAPP", $"NET{major}_0" };
+        var symbols = new List<string> { "TRACE", "NET", "NETCOREAPP", $"NET{major}_0" };
+        if (!release) symbols.Insert(0, "DEBUG");
         for (var v = 5; v <= major; v++) symbols.Add($"NET{v}_0_OR_GREATER");
         return [.. symbols];
     }
@@ -217,9 +233,9 @@ public sealed class RoslynLanguage
         return description?.Text ?? "";
     }
 
-    public async Task<CompileOutput> CompileAsync(string code, string? version, string outputPath, CancellationToken ct)
+    public async Task<CompileOutput> CompileAsync(string code, string? version, string outputPath, bool release, CancellationToken ct)
     {
-        var doc = GetDocument(code, version);
+        var doc = GetDocument(code, version, release);
         var compilation = (await doc.Project.GetCompilationAsync(ct).ConfigureAwait(false))!;
         var tree = (await doc.GetSyntaxTreeAsync(ct).ConfigureAwait(false))!;
         await using var file = File.Create(outputPath);

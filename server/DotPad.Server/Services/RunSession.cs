@@ -8,11 +8,12 @@ namespace DotPad.Server.Services;
 
 /// <summary>
 /// One program run over a WebSocket.
-/// Client → server: <c>{type:"run", language, languageVersion, code, stdin?, closeStdin?}</c>, then any number of
-/// <c>{type:"stdin", data}</c>, <c>{type:"eof"}</c> or <c>{type:"kill"}</c>.
-/// Server → client: <c>status</c>, <c>diagnostics</c>, <c>started</c>, <c>stdout</c>, <c>stderr</c>, <c>notice</c>, <c>exit</c>.
+/// Client → server: <c>{type:"run", language, languageVersion, code, stdin?, closeStdin?, configuration?, nativeAot?}</c>,
+/// then any number of <c>{type:"stdin", data}</c>, <c>{type:"eof"}</c> or <c>{type:"kill"}</c>.
+/// Server → client: <c>status</c>, <c>diagnostics</c>, <c>build</c> (Native AOT build output), <c>started</c>,
+/// <c>stdout</c>, <c>stderr</c>, <c>notice</c>, <c>exit</c>.
 /// </summary>
-public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions options, string hookPath, ILogger log)
+public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot, DotPadOptions options, string hookPath, ILogger log)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     static readonly UTF8Encoding Utf8 = new(false);
@@ -34,6 +35,10 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
         public string? Stdin { get; set; }
         public bool CloseStdin { get; set; }
         public string? Data { get; set; }
+
+        /// <summary>"Debug" (default) or "Release".</summary>
+        public string? Configuration { get; set; }
+        public bool NativeAot { get; set; }
     }
 
     public async Task RunAsync(SemaphoreSlim runSlots, CancellationToken aborted)
@@ -56,7 +61,8 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
 
             Post(new("status", "compiling"));
             var sw = Stopwatch.StartNew();
-            var compiled = await hub.CompileAsync(language, first.Code, first.LanguageVersion, dll, aborted);
+            var release = string.Equals(first.Configuration, "Release", StringComparison.OrdinalIgnoreCase);
+            var compiled = await hub.CompileAsync(language, first.Code, first.LanguageVersion, dll, release, aborted);
             Post(new("diagnostics", null, new { diagnostics = compiled.Diagnostics, compileMs = sw.ElapsedMilliseconds }));
             if (!compiled.Success)
             {
@@ -64,8 +70,32 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
                 return;
             }
 
-            await File.WriteAllTextAsync(Path.Combine(workDir, "Program.runtimeconfig.json"), hub.Environment.RuntimeConfigJson, aborted);
-            if (language == "fsharp") File.Copy(hub.Environment.FSharpCorePath, Path.Combine(workDir, "FSharp.Core.dll"), true);
+            string? native = null;
+            if (first.NativeAot)
+            {
+                if (!aot.Available)
+                {
+                    Post(new("error", $"Native AOT is not available on this server ({aot.UnavailableReason})."));
+                    Post(new("exit", null, new { code = (int?)null, compileFailed = true, buildFailed = true }));
+                    return;
+                }
+                // The checked compile above reports errors in a fraction of a second; only then pay for the native build.
+                Post(new("status", "building"));
+                var built = await aot.BuildAsync(language, first.Code, first.LanguageVersion, release, workDir,
+                    line => Post(new("build", line)), aborted);
+                Post(new("status", "built", new { buildMs = built.ElapsedMs, success = built.Executable is not null }));
+                if (built.Executable is null)
+                {
+                    Post(new("exit", null, new { code = (int?)null, compileFailed = true, buildFailed = true }));
+                    return;
+                }
+                native = built.Executable;
+            }
+            else
+            {
+                await File.WriteAllTextAsync(Path.Combine(workDir, "Program.runtimeconfig.json"), hub.Environment.RuntimeConfigJson, aborted);
+                if (language == "fsharp") File.Copy(hub.Environment.FSharpCorePath, Path.Combine(workDir, "FSharp.Core.dll"), true);
+            }
 
             if (!await runSlots.WaitAsync(TimeSpan.FromSeconds(30), aborted))
             {
@@ -75,7 +105,7 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
 
             try
             {
-                await ExecuteAsync(workDir, dll, first, aborted);
+                await ExecuteAsync(workDir, dll, native, first, aborted);
             }
             finally
             {
@@ -107,9 +137,9 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
         }
     }
 
-    async Task ExecuteAsync(string workDir, string dll, Request request, CancellationToken aborted)
+    async Task ExecuteAsync(string workDir, string dll, string? native, Request request, CancellationToken aborted)
     {
-        var psi = new ProcessStartInfo(hub.Environment.HostPath)
+        var psi = new ProcessStartInfo(native ?? hub.Environment.HostPath)
         {
             WorkingDirectory = workDir,
             RedirectStandardInput = true,
@@ -121,9 +151,19 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, DotPadOptions 
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        psi.ArgumentList.Add("exec");
-        psi.ArgumentList.Add(dll);
-        psi.Environment["DOTNET_STARTUP_HOOKS"] = hookPath;
+        if (native is null)
+        {
+            psi.ArgumentList.Add("exec");
+            psi.ArgumentList.Add(dll);
+            psi.Environment["DOTNET_STARTUP_HOOKS"] = hookPath;
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            // Native AOT programs cannot load the startup hook that switches the console to UTF-8;
+            // start them from a console whose code page is UTF-8 instead.
+            psi.FileName = System.Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
+            psi.Arguments = $"/d /s /c \"chcp 65001 >nul & \"{native}\"\"";
+        }
         psi.Environment["DOTNET_ROOT"] = hub.Environment.DotnetRoot;
         psi.Environment["DOTNET_NOLOGO"] = "1";
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";

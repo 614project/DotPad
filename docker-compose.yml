@@ -10,6 +10,8 @@ services:
       DOTPAD_RUN_TIMEOUT: "120"
       DOTPAD_RUN_MEMORY_MB: "512"
       DOTPAD_MAX_RUNS: "8"
+      # Native AOT builds take a few seconds of CPU per run; "0" turns them off.
+      # DOTPAD_NATIVE_AOT: "0"
       # Serve Consolas to browsers if you are licensed to: mount the file and point to it.
       # DOTPAD_CONSOLAS: /fonts/consola.ttf
     # volumes:
@@ -17,7 +19,7 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp:size=512m,exec
+      - /tmp:size=1g,exec
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512

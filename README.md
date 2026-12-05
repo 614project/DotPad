@@ -6,6 +6,8 @@ C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로
 - **언어**: C# · F# · VB.NET (.NET 11 SDK 내장)
 - **편집기**: 문법 강조, 자동 완성(문서 미리 보기 포함), 실시간 문법 검사(물결 밑줄 · 거터 표시 · 문제 목록), 찾기/바꾸기, 괄호·따옴표 자동 닫기
 - **언어 버전 선택**: C# 7.3 ~ 15 / preview, F# 4.6 ~ 11 / preview, VB 14 ~ 17.13
+- **빌드 구성**: 프로젝트마다 Debug / Release, 그리고 .NET Native AOT(네이티브 실행 파일로 빌드해서 실행) 선택
+- **코드 조각**: 언어별 기본 코드 조각 + 직접 등록한 코드 조각. 자동 완성 목록에서 고르고 `Tab` 으로 다음 자리로 이동
 - **콘솔**: 실행 중 그때그때 입력(대화형 stdin) 또는 미리 지정한 입력 데이터로 실행, 입력 종료(EOF), 강제 중지
 - **플랫폼**: Windows · macOS · Linux 데스크톱, Android, 웹(서버 배포)
 - **글꼴**: ASCII 는 Outfit, 그 외 문자(한글 등)는 SUIT, 콘솔은 Consolas
@@ -54,6 +56,7 @@ Dockerfile          웹 배포 이미지 (웹 클라이언트 + 서버 + .NET SD
 | `Ctrl+S` | 저장 (자동 저장도 됨) |
 | `Ctrl+F` / `Ctrl+H` | 찾기 / 바꾸기 |
 | `Tab` / `Enter` | 자동 완성 선택 (입력하거나 `.` 을 치면 자동으로 표시) |
+| `Tab` (코드 조각을 넣은 직후) | 코드 조각의 다음 자리로 이동 |
 | `Ctrl+B` | 사이드바 |
 | `Ctrl+J` | 콘솔 패널 |
 | `Ctrl+=` / `Ctrl+-` | 글꼴 크기 |
@@ -64,6 +67,18 @@ macOS 에서는 `Ctrl` 대신 `Cmd` 도 쓸 수 있습니다.
 
 **입력 데이터**: 아래 패널의 `입력` 탭에서 스위치를 켜면 그 내용이 실행할 때 표준 입력으로 전달되고 끝에 EOF 가 보내집니다.
 끄면 실행 중 `콘솔` 탭 아래 입력 줄에서 직접 입력합니다.
+
+**빌드 구성 · Native AOT**: 위쪽 막대의 `Debug` 단추에서 고릅니다 (프로젝트마다 저장).
+
+- Debug: 최적화 없이 `DEBUG` · `TRACE` 정의 / Release: 최적화하고 `TRACE` 만 정의
+- Native AOT: 먼저 보통처럼 컴파일해서 오류를 바로 보여 주고, 오류가 없으면 `dotnet publish -p:PublishAot=true` 로
+  네이티브 실행 파일을 만들어 실행합니다. 빌드에 몇 초 걸리고, 처음 한 번은 NuGet 에서 컴파일러 패키지를 내려받습니다.
+  필요한 것: .NET SDK(데스크톱 번들에 포함) + 네이티브 도구 — Linux 는 `clang`(또는 `gcc`)과 `zlib1g-dev`,
+  macOS 는 Xcode 명령줄 도구, Windows 는 Visual Studio 의 "C++를 사용한 데스크톱 개발". Android 에서는 쓸 수 없습니다.
+  F# 의 `printf` 계열은 리플렉션을 써서 Native AOT 에서 동작하지 않을 수 있습니다 (`Console.WriteLine`, 보간 문자열 권장).
+
+**코드 조각**: `설정 → 코드 조각 → 관리` 에서 추가 · 편집합니다. 편집기에서 코드를 선택한 채로 열면 그 코드가 새 코드 조각의 본문이 됩니다.
+본문 문법은 `$1`, `${1:기본값}`, `$0`(마지막 커서), `\$`(문자 $). 같은 접두어의 기본 코드 조각보다 내 코드 조각이 우선입니다.
 
 ## 빌드
 
@@ -78,7 +93,7 @@ pwsh scripts/build-desktop.ps1 -Slim   # Windows       → dist\DotPad-windows-x
 ```
 
 `--slim` 은 DotPad 에 필요한 것(런타임 + 참조 어셈블리)만 남기고 MSBuild · 템플릿 등을 뺍니다(Linux 기준 약 120MB 압축).
-빼지 않으면 앱 안의 `dotnet` 폴더를 일반 .NET SDK 로도 쓸 수 있습니다.
+이 경우 Native AOT 는 쓸 수 없습니다. 빼지 않으면(릴리스 기본값) 앱 안의 `dotnet` 폴더를 일반 .NET SDK 로도 쓸 수 있습니다.
 
 개발 중에는 서버를 빌드해 두면(`dotnet build server/DotPad.slnx`) `flutter run -d linux|macos|windows` 로 실행한 앱이
 `server/DotPad.Server/bin/` 의 서버와 PATH 의 `dotnet` 을 찾아 사용합니다.
@@ -110,7 +125,7 @@ docker compose up -d --build          # http://localhost:8080
 docker build -t dotpad . && docker run -p 8080:8080 dotpad
 ```
 
-이미지 하나에 웹 클라이언트, DotPad.Server, .NET 11 SDK 가 들어 있습니다. Docker 없이 실행하려면 `scripts/run-server.sh [포트]`.
+이미지 하나에 웹 클라이언트, DotPad.Server, .NET 11 SDK, Native AOT 용 clang 과 컴파일러 패키지가 들어 있습니다. Docker 없이 실행하려면 `scripts/run-server.sh [포트]`.
 같은 서버를 Android 앱과 다른 데스크톱 앱에서도 원격 서버로 쓸 수 있습니다(설정 → 컴파일 서버 → 원격 서버).
 
 | 환경 변수 / 옵션 | 기본값 (서버 / 데스크톱) | 설명 |
@@ -124,6 +139,7 @@ docker build -t dotpad . && docker run -p 8080:8080 dotpad
 | `DOTPAD_WEB_ROOT`, `--web-root` | `<서버>/wwwroot` | 웹 클라이언트 폴더 |
 | `DOTPAD_CONSOLAS` | 없음 | 브라우저 · Android 에 내려줄 Consolas 글꼴 파일 경로 |
 | `DOTPAD_DOTNET_ROOT` | 실행 중인 런타임 | 참조 어셈블리를 찾을 .NET 설치 위치 |
+| `DOTPAD_NATIVE_AOT` | 켜짐 | `0` 이면 Native AOT 빌드를 끔 (실행마다 빌드에 CPU 를 쓰므로 공용 서버에서 고려) |
 
 > **보안**: DotPad 서버는 접속한 사람이 보낸 코드를 그대로 실행합니다. 공개된 곳에 배포할 때는 반드시
 > 컨테이너 격리와 자원 제한(`docker-compose.yml` 참고: 읽기 전용 파일 시스템, 권한 제거, 메모리 · CPU · 프로세스 수 제한),

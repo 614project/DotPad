@@ -83,7 +83,8 @@ class _Header extends StatelessWidget {
   Widget _status(BuildContext context) {
     final c = DotPadColors.of(context);
     final (String text, Color color) = switch (session.phase) {
-      RunPhase.compiling => ('빌드 중…', c.warning),
+      RunPhase.compiling => ('컴파일 중…', c.warning),
+      RunPhase.building => ('네이티브 빌드 중…', c.warning),
       RunPhase.running => (session.stdinOpen ? '실행 중 · 입력 대기 가능' : '실행 중', c.success),
       RunPhase.idle => session.lastExitCode == null ? ('', c.textFaint) : ('종료 ${session.lastExitCode}', c.textFaint),
     };

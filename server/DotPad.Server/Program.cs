@@ -26,6 +26,7 @@ else if (string.IsNullOrEmpty(builder.Configuration["urls"]) && string.IsNullOrE
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<DotNetEnvironment>();
 builder.Services.AddSingleton<LanguageHub>();
+builder.Services.AddSingleton<AotBuilder>();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNameCaseInsensitive = true);
 
@@ -33,6 +34,8 @@ var app = builder.Build();
 var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotPad");
 var hub = app.Services.GetRequiredService<LanguageHub>();
 var hookPath = StartupHook.EnsureBuilt(hub.Environment);
+var aot = app.Services.GetRequiredService<AotBuilder>();
+_ = Task.Run(() => aot.Available);
 var runSlots = new SemaphoreSlim(options.MaxConcurrentRuns, options.MaxConcurrentRuns);
 
 app.UseCors();
@@ -73,6 +76,7 @@ api.MapGet("/info", () => new
     runTimeoutSeconds = options.RunTimeoutSeconds,
     consolasAvailable = FindConsolas(options) is not null,
     languages = hub.Languages,
+    nativeAot = new { available = aot.Available, reason = aot.UnavailableReason },
 });
 
 api.MapPost("/diagnostics", async (CodeRequest req, CancellationToken ct) =>
@@ -92,7 +96,7 @@ api.Map("/run", async (HttpContext ctx) =>
         return;
     }
     using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-    var session = new RunSession(socket, hub, options, hookPath, log);
+    var session = new RunSession(socket, hub, aot, options, hookPath, log);
     await session.RunAsync(runSlots, ctx.RequestAborted);
 });
 

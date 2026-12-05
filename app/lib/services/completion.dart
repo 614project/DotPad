@@ -126,26 +126,35 @@ class CompletionEngine implements CodeAutocompletePromptsBuilder {
   }
 
   CodeAutocompleteEditingValue? _present(List<CompletionItem> items, String prefix, List<Snippet> snippets) {
-    var ranked = rank(items, prefix);
+    // The server's own snippet entries only insert their keyword; DotPad's snippets take their place.
+    var ranked = rank([
+      for (final i in items)
+        if (i.kind != 'snippet') i,
+    ], prefix);
     if (ranked.length == 1 && ranked.first.insertText == prefix) ranked = const [];
     if (ranked.isEmpty && snippets.isEmpty) return null;
-    // Exact snippet prefixes first, then the server's prefix matches, the other snippets, and the fuzzy matches.
-    final lower = prefix.toLowerCase();
-    final head = ranked.takeWhile(
-      (i) => (i.insertText.isEmpty ? i.label : i.insertText).toLowerCase().startsWith(lower),
-    );
-    final headCount = head.length;
-    return CodeAutocompleteEditingValue(
-      input: prefix,
-      prompts: [
-        for (final s in snippets.where((s) => s.prefix == prefix)) SnippetPrompt(s, this.snippets),
-        for (final i in ranked.take(headCount)) ServerPrompt(i),
-        for (final s in snippets.where((s) => s.prefix != prefix)) SnippetPrompt(s, this.snippets),
-        for (final i in ranked.skip(headCount).take(400)) ServerPrompt(i),
-      ],
-      index: 0,
-    );
+    // Snippets sort among the server's candidates by the same rules (a snippet first on a tie).
+    final entries = <(int, String, int, CodePrompt)>[
+      for (final s in snippets)
+        (s.prefix == prefix ? -1 : score(s.prefix, prefix) ?? 3, s.prefix, 0, SnippetPrompt(s, this.snippets)),
+      for (final (i, item) in ranked.take(400).indexed)
+        (score(_labelOf(item), prefix) ?? 3, _labelOf(item), i + 1, ServerPrompt(item)),
+    ];
+    entries.sort((a, b) {
+      if (a.$1 != b.$1) return a.$1.compareTo(b.$1);
+      // Server items keep their order; a snippet goes before items with a longer label.
+      if (a.$3 == 0 || b.$3 == 0) {
+        final l = a.$2.length.compareTo(b.$2.length);
+        if (l != 0) return l;
+        final t = a.$2.compareTo(b.$2);
+        if (t != 0) return t;
+      }
+      return a.$3.compareTo(b.$3);
+    });
+    return CodeAutocompleteEditingValue(input: prefix, prompts: [for (final e in entries) e.$4], index: 0);
   }
+
+  static String _labelOf(CompletionItem item) => item.insertText.isEmpty ? item.label : item.insertText;
 
   void _request(String key, String prefix, int line, int column) {
     final client = session.workspace.connection.client;
@@ -194,27 +203,24 @@ class CompletionEngine implements CodeAutocompletePromptsBuilder {
     return inString;
   }
 
-  /// Orders candidates: exact-case prefix, case-insensitive prefix, CamelCase humps, then subsequence matches.
+  /// How well [label] matches what was typed: 0 exact-case prefix, 1 case-insensitive prefix, 2 CamelCase humps,
+  /// 3 subsequence, null no match.
+  static int? score(String label, String prefix) {
+    if (prefix.isEmpty || label.startsWith(prefix)) return 0;
+    final lower = prefix.toLowerCase();
+    if (label.toLowerCase().startsWith(lower)) return 1;
+    if (_humps(label, prefix)) return 2;
+    if (_subsequence(label.toLowerCase(), lower)) return 3;
+    return null;
+  }
+
+  /// Orders candidates by [score], then shorter labels, then alphabetically.
   static List<CompletionItem> rank(List<CompletionItem> items, String prefix) {
     if (prefix.isEmpty) return items;
-    final lower = prefix.toLowerCase();
-    final scored = <(int, CompletionItem)>[];
-    for (final item in items) {
-      final label = item.insertText.isEmpty ? item.label : item.insertText;
-      final int score;
-      if (label.startsWith(prefix)) {
-        score = 0;
-      } else if (label.toLowerCase().startsWith(lower)) {
-        score = 1;
-      } else if (_humps(label, prefix)) {
-        score = 2;
-      } else if (_subsequence(label.toLowerCase(), lower)) {
-        score = 3;
-      } else {
-        continue;
-      }
-      scored.add((score, item));
-    }
+    final scored = <(int, CompletionItem)>[
+      for (final item in items)
+        if (score(_labelOf(item), prefix) case final int s) (s, item),
+    ];
     scored.sort((a, b) {
       final s = a.$1.compareTo(b.$1);
       if (s != 0) return s;

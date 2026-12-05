@@ -161,7 +161,8 @@ type FSharpService(references: string[]) =
         )
 
     /// Compiles <paramref name="code"/> into an executable assembly at <paramref name="outputPath"/>.
-    member _.CompileAsync(code: string, langVersion: string, outputPath: string, ct: CancellationToken) : Task<CompileOutput> =
+    /// <paramref name="release"/> optimizes and leaves DEBUG undefined, like the SDK's Release configuration.
+    member _.CompileAsync(code: string, langVersion: string, outputPath: string, release: bool, ct: CancellationToken) : Task<CompileOutput> =
         task {
             do! compileLock.WaitAsync(ct)
             try
@@ -170,7 +171,9 @@ type FSharpService(references: string[]) =
                 do! File.WriteAllTextAsync(source, code, ct)
                 let argv =
                     Array.concat
-                        [ [| "fsc.exe"; "-o:" + outputPath; "--target:exe"; "--debug:embedded"; "--optimize-" |]
+                        [ [| "fsc.exe"; "-o:" + outputPath; "--target:exe"; "--debug:embedded" |]
+                          (if release then [| "--optimize+"; "--define:TRACE" |]
+                           else [| "--optimize-"; "--define:DEBUG"; "--define:TRACE" |])
                           commonArgs langVersion
                           [| source |] ]
                 let! diags, ex = Async.StartAsTask(checker.Compile(argv), cancellationToken = ct)

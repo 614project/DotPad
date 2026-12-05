@@ -29,6 +29,17 @@ jobs:
           for i in $(seq 1 60); do curl -fs http://127.0.0.1:5199/api/health && break; sleep 1; done
           curl -fsS -X POST http://127.0.0.1:5199/api/diagnostics -H 'content-type: application/json' \
             -d '{"language":"csharp","languageVersion":"latest","code":"int x = \"a\";"}' | tee /dev/stderr | grep -q CS0029
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Smoke test (Debug / Release / Native AOT runs)
+        run: |
+          node scripts/smoke-run.mjs http://127.0.0.1:5199 csharp Debug jit \
+            $'#if DEBUG\nConsole.WriteLine("debug");\n#endif' debug
+          node scripts/smoke-run.mjs http://127.0.0.1:5199 fsharp Release jit \
+            $'#if DEBUG\nprintfn "debug"\n#else\nprintfn "release"\n#endif' release
+          node scripts/smoke-run.mjs http://127.0.0.1:5199 csharp Release aot \
+            'Console.WriteLine("native " + System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported);' "native False"
 
   client:
     runs-on: ubuntu-latest
@@ -41,6 +52,7 @@ jobs:
       - working-directory: app
         run: |
           flutter pub get
-          dart format --output=none --set-exit-if-changed lib
-          flutter analyze lib
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze lib test
+          flutter test
           flutter build web --release --no-wasm-dry-run

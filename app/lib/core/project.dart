@@ -9,6 +9,8 @@ class Project {
     this.languageVersion = 'latest',
     this.stdin = '',
     this.useStdin = false,
+    this.release = false,
+    this.nativeAot = false,
     DateTime? modified,
   }) : modified = modified ?? DateTime.now();
 
@@ -20,18 +22,34 @@ class Project {
   /// Input prepared ahead of time. When [useStdin] is set it is piped to the program and stdin is closed.
   String stdin;
   bool useStdin;
+
+  /// Build configuration: Release (optimized, no DEBUG symbol) instead of Debug.
+  bool release;
+
+  /// Build a native executable with .NET Native AOT instead of running on the JIT.
+  bool nativeAot;
   DateTime modified;
 
   /// Stable key: the file name, e.g. `Hello.cs`.
   String get fileName => '$name${language.extension}';
 
-  Map<String, dynamic> metaToJson() => {'languageVersion': languageVersion, 'stdin': stdin, 'useStdin': useStdin};
+  String get configuration => release ? 'Release' : 'Debug';
+
+  Map<String, dynamic> metaToJson() => {
+    'languageVersion': languageVersion,
+    'stdin': stdin,
+    'useStdin': useStdin,
+    if (release) 'configuration': 'Release',
+    if (nativeAot) 'nativeAot': true,
+  };
 
   void applyMeta(Map<String, dynamic>? json) {
     if (json == null) return;
     languageVersion = json['languageVersion'] as String? ?? languageVersion;
     stdin = json['stdin'] as String? ?? stdin;
     useStdin = json['useStdin'] as bool? ?? useStdin;
+    release = (json['configuration'] as String?)?.toLowerCase() == 'release';
+    nativeAot = json['nativeAot'] as bool? ?? false;
   }
 
   Map<String, dynamic> toJson() => {

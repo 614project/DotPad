@@ -333,6 +333,8 @@ class _TopBar extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       _VersionMenu(session: s, connection: connection, compact: !wide),
+                      const SizedBox(width: 6),
+                      _RunOptionsMenu(session: s, connection: connection, compact: !wide),
                     ],
                   ),
                 ),
@@ -465,6 +467,106 @@ class _VersionMenu extends StatelessWidget {
     'preview' => '${lang.badge} 미리 보기',
     _ => '${lang.badge} $v',
   };
+}
+
+/// Debug / Release and Native AOT for the next run.
+class _RunOptionsMenu extends StatelessWidget {
+  const _RunOptionsMenu({required this.session, required this.connection, this.compact = false});
+
+  final ProjectSession session;
+  final ServerConnection connection;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final p = session.project;
+    return ListenableBuilder(
+      listenable: connection,
+      builder: (context, _) {
+        final info = connection.info;
+        // Before the server answers, keep the choice available; the run falls back to the JIT if it must.
+        final aotAvailable = info == null || info.nativeAot;
+        return PopupMenuButton<String>(
+          tooltip: '빌드 구성 · Native AOT',
+          position: PopupMenuPosition.under,
+          onSelected: (v) => switch (v) {
+            'debug' => session.setRelease(false),
+            'release' => session.setRelease(true),
+            'aot' => session.setNativeAot(!p.nativeAot),
+            _ => null,
+          },
+          itemBuilder: (context) => [
+            _header(context, '빌드 구성'),
+            CheckedPopupMenuItem(
+              value: 'debug',
+              checked: !p.release,
+              height: 44,
+              child: _item('Debug', '최적화 없음 · DEBUG 정의'),
+            ),
+            CheckedPopupMenuItem(
+              value: 'release',
+              checked: p.release,
+              height: 44,
+              child: _item('Release', '최적화 · DEBUG 없음'),
+            ),
+            const PopupMenuDivider(),
+            CheckedPopupMenuItem(
+              value: 'aot',
+              checked: p.nativeAot,
+              enabled: aotAvailable || p.nativeAot,
+              height: 44,
+              child: _item(
+                'Native AOT',
+                aotAvailable
+                    ? (p.language == Language.fsharp
+                          ? '네이티브 실행 파일로 빌드 · F# 의 printf 계열은 동작하지 않을 수 있음'
+                          : '네이티브 실행 파일로 빌드해서 실행 (빌드에 몇 초 걸림)')
+                    : nativeAotUnavailableText(info.nativeAotUnavailableReason),
+              ),
+            ),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: p.nativeAot ? c.accent.withValues(alpha: 0.6) : c.border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (p.nativeAot) ...[Icon(Icons.bolt, size: 14, color: c.accent), const SizedBox(width: 2)],
+                Text(
+                  compact ? (p.release ? 'Rel' : 'Dbg') : (p.nativeAot ? '${p.configuration} · AOT' : p.configuration),
+                  style: TextStyle(fontSize: 12.5, color: c.textMuted),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.arrow_drop_down, size: 16, color: c.textFaint),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static PopupMenuEntry<String> _header(BuildContext context, String text) => PopupMenuItem<String>(
+    enabled: false,
+    height: 28,
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: DotPadColors.of(context).textMuted),
+    ),
+  );
+
+  static Widget _item(String title, String subtitle) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(title, style: const TextStyle(fontSize: 13.5)),
+      Text(subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF8B93A7))),
+    ],
+  );
 }
 
 class _ConnectionChip extends StatelessWidget {
@@ -617,7 +719,11 @@ class _StatusBar extends StatelessWidget {
               const SizedBox(width: 14),
               Text('줄 ${sel.extentIndex + 1}, 열 ${sel.extentOffset + 1}', style: style),
               const SizedBox(width: 14),
-              Text('${session.project.language.displayName} ${session.project.languageVersion}', style: style),
+              Text(
+                '${session.project.language.displayName} ${session.project.languageVersion}  ·  '
+                '${session.project.configuration}${session.project.nativeAot ? ' · Native AOT' : ''}',
+                style: style,
+              ),
               const SizedBox(width: 14),
               Text('UTF-8', style: style),
               if (connection.info?.sdkVersion != null) ...[

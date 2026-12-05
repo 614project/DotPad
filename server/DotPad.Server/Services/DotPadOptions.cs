@@ -30,6 +30,10 @@ public sealed class DotPadOptions
     /// <summary>Explicit path to a Consolas font file that web/mobile clients can download.</summary>
     public string? ConsolasPath { get; init; }
 
+    /// <summary>Whether runs may ask for a Native AOT build (needs the full SDK and a native toolchain).
+    /// DOTPAD_NATIVE_AOT=0 turns it off, e.g. on shared servers where a build per run costs too much CPU.</summary>
+    public bool NativeAot { get; init; } = true;
+
     public static DotPadOptions Load(string[] args)
     {
         string? Arg(string name)
@@ -57,6 +61,7 @@ public sealed class DotPadOptions
             MaxConcurrentRuns = (int)Math.Max(1, Num(Env("DOTPAD_MAX_RUNS"), desktop ? 64 : 8)),
             WebRoot = Arg("--web-root") ?? Env("DOTPAD_WEB_ROOT"),
             ConsolasPath = Env("DOTPAD_CONSOLAS"),
+            NativeAot = Env("DOTPAD_NATIVE_AOT") is not ("0" or "false" or "False"),
         };
     }
 }

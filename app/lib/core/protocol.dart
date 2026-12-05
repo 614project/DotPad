@@ -100,7 +100,14 @@ class ServerInfo {
     required this.authRequired,
     required this.consolasAvailable,
     required this.languages,
+    this.nativeAot = false,
+    this.nativeAotUnavailableReason,
   });
+
+  /// Whether runs can be built with Native AOT on this server, and if not why
+  /// (disabled, android, no-sdk, no-toolchain).
+  final bool nativeAot;
+  final String? nativeAotUnavailableReason;
 
   final String serverVersion;
   final String runtimeVersion;
@@ -121,6 +128,9 @@ class ServerInfo {
       for (final l in (j['languages'] as List? ?? const []))
         (l as Map<String, dynamic>)['id'] as String: LanguageInfo.fromJson(l),
     },
+    nativeAot: (j['nativeAot'] as Map?)?['available'] as bool? ?? false,
+    nativeAotUnavailableReason:
+        (j['nativeAot'] as Map?)?['reason'] as String? ?? (j['nativeAot'] == null ? 'old-server' : null),
   );
 }
 
@@ -130,8 +140,18 @@ sealed class RunEvent {
 }
 
 class RunStatus extends RunEvent {
-  const RunStatus(this.phase);
+  const RunStatus(this.phase, {this.buildMs, this.success = true});
+
+  /// compiling, building (Native AOT), built.
   final String phase;
+  final int? buildMs;
+  final bool success;
+}
+
+/// A line of Native AOT build output.
+class RunBuildOutput extends RunEvent {
+  const RunBuildOutput(this.text);
+  final String text;
 }
 
 class RunDiagnostics extends RunEvent {
@@ -157,8 +177,11 @@ class RunNotice extends RunEvent {
 }
 
 class RunExit extends RunEvent {
-  const RunExit({this.code, this.elapsedMs, this.compileFailed = false});
+  const RunExit({this.code, this.elapsedMs, this.compileFailed = false, this.buildFailed = false});
   final int? code;
   final int? elapsedMs;
   final bool compileFailed;
+
+  /// The Native AOT build failed (or is unavailable) after a successful compile.
+  final bool buildFailed;
 }

@@ -103,6 +103,8 @@ class DotPadClient {
     required String code,
     String? stdin,
     bool closeStdin = false,
+    String configuration = 'Debug',
+    bool nativeAot = false,
   }) {
     final wsBase = baseUri.replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
     final uri = wsBase.replace(
@@ -120,6 +122,8 @@ class DotPadClient {
           'code': code,
           if (stdin != null && stdin.isNotEmpty) 'stdin': stdin,
           'closeStdin': closeStdin,
+          'configuration': configuration,
+          if (nativeAot) 'nativeAot': true,
         }),
       );
     }, onError: (Object e) => handle._fail('서버에 연결할 수 없습니다: $e'));
@@ -147,7 +151,8 @@ class RunHandle {
     final type = m['type'] as String?;
     final data = m['data'] as String? ?? '';
     final RunEvent? e = switch (type) {
-      'status' => RunStatus(data),
+      'status' => RunStatus(data, buildMs: (m['buildMs'] as num?)?.toInt(), success: m['success'] as bool? ?? true),
+      'build' => RunBuildOutput(data),
       'diagnostics' => RunDiagnostics([
         for (final d in (m['diagnostics'] as List? ?? const [])) Diagnostic.fromJson(d as Map<String, dynamic>),
       ], (m['compileMs'] as num?)?.toInt() ?? 0),
@@ -160,6 +165,7 @@ class RunHandle {
         code: (m['code'] as num?)?.toInt(),
         elapsedMs: (m['elapsedMs'] as num?)?.toInt(),
         compileFailed: m['compileFailed'] as bool? ?? false,
+        buildFailed: m['buildFailed'] as bool? ?? false,
       ),
       _ => null,
     };
