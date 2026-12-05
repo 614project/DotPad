@@ -27,8 +27,12 @@ public sealed class DebugSession : IAsyncDisposable
     long _pausedSince;
     long _pausedTotal;
 
-    public DebugSession(DebugMap map, IEnumerable<int> breakpointLines, Action<JsonObject> onStopped, Action onContinued, ILogger log)
+    readonly bool _stopOnEntry;
+
+    public DebugSession(DebugMap map, IEnumerable<int> breakpointLines, bool stopOnEntry, Action<JsonObject> onStopped,
+        Action onContinued, ILogger log)
     {
+        _stopOnEntry = stopOnEntry;
         _map = map;
         _lines = [.. breakpointLines];
         _onStopped = onStopped;
@@ -65,6 +69,7 @@ public sealed class DebugSession : IAsyncDisposable
             }
             _connected.TrySetResult(stream);
             SendBreakpoints();
+            if (_stopOnEntry) Send(new JsonObject { ["c"] = "pause" });
             Send(new JsonObject { ["c"] = "go" });
 
             while (await reader.ReadLineAsync(_cts.Token) is { } line)
@@ -122,6 +127,7 @@ public sealed class DebugSession : IAsyncDisposable
             ["exception"] = (string?)e["exception"],
             ["line"] = statement?.Line,
             ["column"] = statement?.Column,
+            ["endLine"] = statement?.EndLine,
             ["endColumn"] = statement?.EndColumn,
             ["locals"] = locals,
             ["stack"] = stack,

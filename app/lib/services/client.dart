@@ -105,6 +105,9 @@ class DotPadClient {
     bool closeStdin = false,
     String configuration = 'Debug',
     bool nativeAot = false,
+    bool debug = false,
+    Iterable<int> breakpoints = const [],
+    bool stopOnEntry = false,
   }) {
     final wsBase = baseUri.replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
     final uri = wsBase.replace(
@@ -124,6 +127,7 @@ class DotPadClient {
           'closeStdin': closeStdin,
           'configuration': configuration,
           if (nativeAot) 'nativeAot': true,
+          if (debug) ...{'debug': true, 'breakpoints': breakpoints.toList(), 'stopOnEntry': stopOnEntry},
         }),
       );
     }, onError: (Object e) => handle._fail('서버에 연결할 수 없습니다: $e'));
@@ -160,6 +164,9 @@ class RunHandle {
       'stdout' => RunOutput(data),
       'stderr' => RunOutput(data, isError: true),
       'notice' => RunNotice(data),
+      'debug' => RunDebug(data, reason: m['reason'] as String?, error: m['error'] as String?),
+      'stopped' => RunStopped(DebugStop.fromJson(m)),
+      'continued' => const RunContinued(),
       'error' => RunNotice(data, isError: true),
       'exit' => RunExit(
         code: (m['code'] as num?)?.toInt(),
@@ -200,6 +207,10 @@ class RunHandle {
   void sendInput(String text) => _send({'type': 'stdin', 'data': text});
   void sendEof() => _send({'type': 'eof'});
   void kill() => _send({'type': 'kill'});
+
+  /// continue, stepIn, stepOver, stepOut or pause.
+  void debug(String action) => _send({'type': 'debug', 'action': action});
+  void setBreakpoints(Iterable<int> lines) => _send({'type': 'breakpoints', 'lines': lines.toList()});
 
   void close() {
     _closed = true;

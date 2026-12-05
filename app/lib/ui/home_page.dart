@@ -10,6 +10,7 @@ import '../services/settings.dart';
 import '../services/workspace.dart';
 import 'common.dart';
 import 'console_panel.dart';
+import 'debug_panel.dart';
 import 'dialogs.dart';
 import 'editor_pane.dart';
 import 'sidebar.dart';
@@ -42,6 +43,42 @@ class _HomePageState extends State<HomePage> {
   Workspace get ws => widget.workspace;
   AppSettings get settings => widget.settings;
 
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onFunctionKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onFunctionKey);
+    super.dispose();
+  }
+
+  /// Run and debugger keys work wherever focus is (the variables view, the console, or nowhere after the focused
+  /// field went away), as long as no dialog is open.
+  bool _onFunctionKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    for (final MapEntry(key: activator, value: action) in _functionKeys.entries) {
+      if (activator.accepts(e, HardwareKeyboard.instance)) {
+        action();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Map<SingleActivator, VoidCallback> get _functionKeys => {
+    const SingleActivator(LogicalKeyboardKey.f5): _startOrContinue,
+    const SingleActivator(LogicalKeyboardKey.f5, shift: true): _stop,
+    const SingleActivator(LogicalKeyboardKey.f5, control: true): _run,
+    const SingleActivator(LogicalKeyboardKey.f5, control: true, shift: true): _restartDebug,
+    const SingleActivator(LogicalKeyboardKey.f9): _toggleBreakpoint,
+    const SingleActivator(LogicalKeyboardKey.f10): () => _debugAction('stepOver'),
+    const SingleActivator(LogicalKeyboardKey.f11): () => _debugAction('stepIn'),
+    const SingleActivator(LogicalKeyboardKey.f11, shift: true): () => _debugAction('stepOut'),
+  };
+
   void _run() {
     final s = ws.active;
     if (s == null) return;
@@ -54,11 +91,50 @@ class _HomePageState extends State<HomePage> {
 
   void _stop() => ws.active?.stop();
 
+  void _showPanel() => setState(() => _panelVisible = true);
+
+  /// F5: continue when paused, otherwise start (debugging when there are breakpoints).
+  void _startOrContinue() {
+    final s = ws.active;
+    if (s == null) return;
+    if (s.stopped == null && !s.isBusy && !(s.canDebug && s.project.breakpoints.isNotEmpty)) {
+      _run();
+      return;
+    }
+    _showPanel();
+    s.startOrContinue();
+  }
+
+  void _debug() {
+    final s = ws.active;
+    if (s == null || !s.canDebug) return;
+    _showPanel();
+    s.run(debug: true);
+  }
+
+  void _restartDebug() {
+    final s = ws.active;
+    if (s == null) return;
+    _showPanel();
+    s.run(debug: s.canDebug);
+  }
+
+  void _debugAction(String action) {
+    final s = ws.active;
+    if (s == null) return;
+    _showPanel();
+    s.debugAction(action);
+  }
+
+  void _toggleBreakpoint() {
+    final s = ws.active;
+    if (s == null) return;
+    s.toggleBreakpoint(s.controller.selection.extentIndex);
+  }
+
   Map<ShortcutActivator, VoidCallback> get _bindings {
-    final map = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.f5): _run,
-      const SingleActivator(LogicalKeyboardKey.f5, shift: true): _stop,
-    };
+    // Function keys: see _onFunctionKey.
+    final map = <ShortcutActivator, VoidCallback>{};
     for (final mod in [(control: true, meta: false), (control: false, meta: true)]) {
       SingleActivator k(LogicalKeyboardKey key, {bool shift = false}) =>
           SingleActivator(key, control: mod.control, meta: mod.meta, shift: shift);
@@ -114,8 +190,16 @@ class _HomePageState extends State<HomePage> {
                         ? settings.sidebarVisible = !settings.sidebarVisible
                         : _scaffold.currentState?.openDrawer(),
                     onRun: _run,
+                    onDebug: _debug,
                     onStop: _stop,
                   ),
+                  if (ws.active case final s?)
+                    ListenableBuilder(
+                      listenable: s,
+                      builder: (context, _) => s.isBusy && s.debugRequested
+                          ? DebugToolbar(session: s, onStop: _stop, onRestart: _restartDebug)
+                          : const SizedBox.shrink(),
+                    ),
                   if (widget.connection.status == ConnectionStatus.error)
                     _ConnectionBanner(connection: widget.connection, settings: settings),
                   Expanded(child: wide ? _wideBody() : _narrowBody()),
@@ -257,6 +341,7 @@ class _TopBar extends StatelessWidget {
     required this.wide,
     required this.onMenu,
     required this.onRun,
+    required this.onDebug,
     required this.onStop,
   });
 
@@ -266,6 +351,7 @@ class _TopBar extends StatelessWidget {
   final bool wide;
   final VoidCallback onMenu;
   final VoidCallback onRun;
+  final VoidCallback onDebug;
   final VoidCallback onStop;
 
   @override
@@ -349,16 +435,43 @@ class _TopBar extends StatelessWidget {
               listenable: s,
               builder: (context, _) => s.isBusy
                   ? PillButton(icon: Icons.stop_rounded, label: wide ? '중지' : '', color: c.error, onPressed: onStop)
-                  : PillButton(
-                      icon: Icons.play_arrow_rounded,
-                      label: wide ? '실행' : '',
-                      color: c.success.withValues(alpha: 0.9),
-                      onPressed: connection.client == null ? null : onRun,
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (wide)
+                          Tooltip(
+                            message: s.canDebug ? '디버그 (F5: 중단점이 있으면 디버그, F10/F11: 한 단계씩)' : 'F# 은 디버거를 지원하지 않습니다',
+                            child: PillButton(
+                              icon: Icons.bug_report_outlined,
+                              label: '디버그',
+                              filled: false,
+                              color: c.warning,
+                              onPressed: connection.client == null || !s.canDebug ? null : onDebug,
+                            ),
+                          )
+                        else
+                          ToolButton(
+                            icon: Icons.bug_report_outlined,
+                            tooltip: s.canDebug ? '디버그' : 'F# 은 디버거를 지원하지 않습니다',
+                            color: c.warning,
+                            onPressed: connection.client == null || !s.canDebug ? null : onDebug,
+                          ),
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: '실행 (Ctrl+Enter, Ctrl+F5)',
+                          child: PillButton(
+                            icon: Icons.play_arrow_rounded,
+                            label: wide ? '실행' : '',
+                            color: c.success.withValues(alpha: 0.9),
+                            onPressed: connection.client == null ? null : onRun,
+                          ),
+                        ),
+                      ],
                     ),
             ),
           const SizedBox(width: 4),
-          if (!wide)
-            ToolButton(icon: Icons.add, tooltip: '새 프로젝트', onPressed: () => showNewProjectDialog(context, workspace)),
+          // Phones: new projects are made from the project drawer (Ctrl+N with a keyboard); the space goes to the
+          // file name and the debug button.
           ToolButton(
             icon: Icons.settings_outlined,
             tooltip: '설정 (Ctrl+,)',
@@ -653,7 +766,7 @@ class _CollapsedPanelBar extends StatelessWidget {
           children: [
             Icon(Icons.terminal, size: 14, color: c.textMuted),
             const SizedBox(width: 8),
-            Text('콘솔 · 입력 · 문제  (Ctrl+J)', style: TextStyle(fontSize: 12, color: c.textMuted)),
+            Text('콘솔 · 입력 · 문제 · 디버그  (Ctrl+J)', style: TextStyle(fontSize: 12, color: c.textMuted)),
             const Spacer(),
             Icon(Icons.keyboard_arrow_up, size: 16, color: c.textMuted),
           ],

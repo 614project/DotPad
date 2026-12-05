@@ -49,6 +49,9 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
 
         /// <summary>Breakpoint lines (0-based), for "run" with debug and for "breakpoints".</summary>
         public int[]? Breakpoints { get; set; }
+
+        /// <summary>Pause at the first statement (starting a debug run with step in / step over).</summary>
+        public bool StopOnEntry { get; set; }
         public int[]? Lines { get; set; }
         public string? Action { get; set; }
     }
@@ -98,7 +101,7 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
                     {
                         File.Copy(debuggee, Path.Combine(workDir, "DotPad.Debuggee.dll"), true);
                         File.Move(debugDll, dll, true);
-                        _debug = new DebugSession(map, first.Breakpoints ?? [],
+                        _debug = new DebugSession(map, first.Breakpoints ?? [], first.StopOnEntry,
                             stopped => Post(new("stopped", null, stopped)),
                             () => Post(new("continued")), log);
                         Post(new("debug", "on"));
@@ -310,7 +313,7 @@ public sealed class RunSession(WebSocket socket, LanguageHub hub, AotBuilder aot
         await Task.WhenAll(stdout, stderr);
         sw.Stop();
         var code = _process.ExitCode;
-        Post(new("exit", null, new { code, elapsedMs = sw.ElapsedMilliseconds, compileFailed = false }));
+        Post(new("exit", null, new { code, elapsedMs = (long)(sw.Elapsed - (_debug?.PausedTime ?? TimeSpan.Zero)).TotalMilliseconds, compileFailed = false }));
     }
 
     async Task PumpAsync(StreamReader reader, string kind)

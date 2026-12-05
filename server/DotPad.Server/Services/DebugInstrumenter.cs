@@ -90,10 +90,12 @@ public static class DebugInstrumenter
                 default:
                     continue;
             }
-            if (IsAsyncOrIterator(node, body)) continue;
             var id = methods.Count;
             methods.Add(name);
             methodIds[node] = id;
+            // Async methods and iterators resume on other threads and from the state machine: they get no frame
+            // (their statements still stop and show the method's name).
+            if (IsAsyncOrIterator(node, body)) continue;
             inserts.Add(body.OpenBraceToken.Span.End, 2, $" {CsDbg}.Enter({id}); try {{");
             inserts.Add(body.CloseBraceToken.SpanStart, 1, $"}} finally {{ {CsDbg}.Leave(); }} ");
         }
@@ -276,15 +278,16 @@ public static class DebugInstrumenter
         foreach (var block in root.DescendantNodes().OfType<VBS.MethodBlockBaseSyntax>())
         {
             var header = block.BlockStatement;
-            if (header.Modifiers.Any(m => m.IsKind(VB.SyntaxKind.AsyncKeyword) || m.IsKind(VB.SyntaxKind.IteratorKeyword))) continue;
-            // Constructors must call MyBase.New first; they get no frame.
-            if (block is VBS.ConstructorBlockSyntax) continue;
-            // A method header cannot share its line with statements, so the frame opens at the start of the first
-            // statement's line. Empty methods and bodies that start with a label (which must begin its line) get none.
-            if (block.Statements.FirstOrDefault() is not { } first || first is VBS.LabelStatementSyntax) continue;
             var id = methods.Count;
             methods.Add(VbMethodName(block));
             methodIds[block] = id;
+            // No frame (the statements still show the method's name) for async methods and iterators, constructors
+            // (which must call MyBase.New first), empty methods and bodies that start with a label (which must begin
+            // its line): a method header cannot share its line with statements, so the frame opens at the start of
+            // the first statement's line.
+            if (header.Modifiers.Any(m => m.IsKind(VB.SyntaxKind.AsyncKeyword) || m.IsKind(VB.SyntaxKind.IteratorKeyword))) continue;
+            if (block is VBS.ConstructorBlockSyntax) continue;
+            if (block.Statements.FirstOrDefault() is not { } first || first is VBS.LabelStatementSyntax) continue;
             inserts.Add(first.SpanStart, 2, $"{VbDbg}.Enter({id}) : Try : ");
             inserts.Add(block.EndBlockStatement.SpanStart, 1, $"Finally : {VbDbg}.Leave() : End Try : ");
         }

@@ -185,3 +185,99 @@ class RunExit extends RunEvent {
   /// The Native AOT build failed (or is unavailable) after a successful compile.
   final bool buildFailed;
 }
+
+/// The debugger's state for a run: `on`, or why the run is not debugged (`unavailable` with a [reason],
+/// `failed` with an [error]); the program then runs normally.
+class RunDebug extends RunEvent {
+  const RunDebug(this.state, {this.reason, this.error});
+  final String state;
+  final String? reason;
+  final String? error;
+}
+
+class RunStopped extends RunEvent {
+  const RunStopped(this.stop);
+  final DebugStop stop;
+}
+
+class RunContinued extends RunEvent {
+  const RunContinued();
+}
+
+/// A variable shown while paused: [value] is a one-line summary; collections and objects have [children].
+class DebugVariable {
+  const DebugVariable({required this.name, required this.type, required this.value, this.children = const []});
+
+  final String name;
+  final String type;
+  final String value;
+  final List<DebugVariable> children;
+
+  factory DebugVariable.fromJson(Map<String, dynamic> j) => DebugVariable(
+    name: j['n'] as String? ?? '',
+    type: j['t'] as String? ?? '',
+    value: j['v'] as String? ?? '',
+    children: [for (final c in (j['c'] as List? ?? const [])) DebugVariable.fromJson(c as Map<String, dynamic>)],
+  );
+}
+
+class DebugFrame {
+  const DebugFrame({required this.name, required this.line});
+
+  final String name;
+
+  /// 0-based line of the statement the frame is at.
+  final int line;
+
+  factory DebugFrame.fromJson(Map<String, dynamic> j) =>
+      DebugFrame(name: j['name'] as String? ?? '', line: (j['line'] as num?)?.toInt() ?? 0);
+}
+
+/// Where and why a debugged program paused. Lines and columns are 0-based.
+class DebugStop {
+  const DebugStop({
+    required this.reason,
+    required this.line,
+    this.column = 0,
+    int? endLine,
+    this.endColumn = 0,
+    this.exception,
+    this.locals = const [],
+    this.stack = const [],
+  }) : endLine = endLine ?? line;
+
+  /// breakpoint, step, pause or exception.
+  final String reason;
+  final String? exception;
+  final int? line;
+  final int column;
+  final int? endLine;
+  final int endColumn;
+  final List<DebugVariable> locals;
+
+  /// Innermost frame first.
+  final List<DebugFrame> stack;
+
+  /// The same stop with another [reason].
+  factory DebugStop.fromStop(DebugStop s, {required String reason}) => DebugStop(
+    reason: reason,
+    line: s.line,
+    column: s.column,
+    endLine: s.endLine,
+    endColumn: s.endColumn,
+    exception: s.exception,
+    locals: s.locals,
+    stack: s.stack,
+  );
+
+  factory DebugStop.fromJson(Map<String, dynamic> j) => DebugStop(
+    reason: j['reason'] as String? ?? 'step',
+    exception: j['exception'] as String?,
+    line: (j['line'] as num?)?.toInt(),
+    column: (j['column'] as num?)?.toInt() ?? 0,
+    endLine: (j['endLine'] as num?)?.toInt(),
+    endColumn: (j['endColumn'] as num?)?.toInt() ?? 0,
+    locals: [for (final l in (j['locals'] as List? ?? const [])) DebugVariable.fromJson(l as Map<String, dynamic>)],
+    stack: [for (final f in (j['stack'] as List? ?? const [])) DebugFrame.fromJson(f as Map<String, dynamic>)],
+  );
+}

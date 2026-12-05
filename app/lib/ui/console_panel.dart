@@ -5,6 +5,7 @@ import '../core/console_buffer.dart';
 import '../core/protocol.dart';
 import '../services/workspace.dart';
 import 'common.dart';
+import 'debug_panel.dart';
 import 'theme.dart';
 
 /// Console, prepared input and problems for the active project.
@@ -31,6 +32,7 @@ class BottomPanel extends StatelessWidget {
                   BottomTab.console => ConsoleView(key: ValueKey(session), session: session, fontSize: consoleFontSize),
                   BottomTab.input => InputEditor(key: ValueKey(session), session: session, fontSize: consoleFontSize),
                   BottomTab.problems => ProblemsView(session: session),
+                  BottomTab.debug => DebugView(key: ValueKey(session), session: session, fontSize: consoleFontSize),
                 },
               ),
             ],
@@ -63,6 +65,7 @@ class _Header extends StatelessWidget {
           _tab(context, BottomTab.console, Icons.terminal, '콘솔'),
           _tab(context, BottomTab.input, Icons.input, session.project.useStdin ? '입력 ●' : '입력'),
           _tab(context, BottomTab.problems, Icons.error_outline, problems == 0 ? '문제' : '문제 $problems'),
+          _tab(context, BottomTab.debug, Icons.bug_report_outlined, session.stopped != null ? '디버그 ●' : '디버그'),
           const Spacer(),
           _status(context),
           const SizedBox(width: 4),
@@ -85,13 +88,14 @@ class _Header extends StatelessWidget {
     final (String text, Color color) = switch (session.phase) {
       RunPhase.compiling => ('컴파일 중…', c.warning),
       RunPhase.building => ('네이티브 빌드 중…', c.warning),
+      RunPhase.running when session.stopped != null => ('일시 중지됨', c.warning),
       RunPhase.running => (session.stdinOpen ? '실행 중 · 입력 대기 가능' : '실행 중', c.success),
       RunPhase.idle => session.lastExitCode == null ? ('', c.textFaint) : ('종료 ${session.lastExitCode}', c.textFaint),
     };
     if (text.isEmpty) return const SizedBox.shrink();
     return Row(
       children: [
-        if (session.phase != RunPhase.idle)
+        if (session.phase != RunPhase.idle && session.stopped == null)
           SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)),
         const SizedBox(width: 6),
         Text(text, style: TextStyle(fontSize: 12, color: color)),
@@ -246,7 +250,7 @@ class _ConsoleViewState extends State<ConsoleView> {
           child: showEmpty
               ? Center(
                   child: Text(
-                    'F5 또는 Ctrl+Enter 로 실행하면 출력이 여기에 표시됩니다.',
+                    'Ctrl+Enter(또는 F5)로 실행하면 출력이 여기에 표시됩니다.',
                     style: TextStyle(color: c.textFaint, fontSize: 13),
                   ),
                 )

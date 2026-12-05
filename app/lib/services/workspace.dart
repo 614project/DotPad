@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatf
 import 'package:material_ui/material_ui.dart';
 import 'package:re_editor/re_editor.dart';
 
+import '../core/breakpoints.dart';
 import '../core/console_buffer.dart';
 import '../core/language.dart';
 import '../core/project.dart';
@@ -23,7 +24,7 @@ enum RunPhase {
   running,
 }
 
-enum BottomTab { console, input, problems }
+enum BottomTab { console, input, problems, debug }
 
 /// Everything DotPad keeps for an open project: the editing controller (with its undo history),
 /// diagnostics, console output and the running program.
@@ -55,6 +56,18 @@ class ProjectSession extends ChangeNotifier {
   int? lastRunMs;
   BottomTab tab = BottomTab.console;
 
+  /// The current run was started for debugging (until the server says it cannot be debugged).
+  bool debugRequested = false;
+
+  /// The current run is being debugged (the server instrumented it).
+  bool debugging = false;
+
+  /// Where the debugged program is paused, or null while it runs.
+  DebugStop? stopped;
+
+  /// The current debug run was started with step in / step over and has not stopped yet.
+  bool _stopOnEntry = false;
+
   RunHandle? _run;
   String _lastText = '';
   Timer? _saveTimer;
@@ -71,6 +84,14 @@ class ProjectSession extends ChangeNotifier {
       notifyListeners(); // caret moved: status bar
       return;
     }
+    if (project.breakpoints.isNotEmpty) {
+      final moved = shiftBreakpoints(project.breakpoints, _lastText, text);
+      if (!_sameSet(moved, project.breakpoints)) {
+        project.breakpoints = moved;
+        workspace.store.saveMeta(project);
+        if (debugging) _run?.setBreakpoints(moved);
+      }
+    }
     _lastText = text;
     project.code = text;
     project.modified = DateTime.now();
@@ -80,6 +101,8 @@ class ProjectSession extends ChangeNotifier {
     scheduleDiagnostics();
     notifyListeners();
   }
+
+  static bool _sameSet(Set<int> a, Set<int> b) => a.length == b.length && a.containsAll(b);
 
   Future<void> save() async {
     _saveTimer?.cancel();
@@ -151,7 +174,9 @@ class ProjectSession extends ChangeNotifier {
 
   // ---------------------------------------------------------------- run
 
-  Future<void> run() async {
+  /// Compiles and runs the project. With [debug] the server instruments it for the debugger: the program stops at
+  /// breakpoints (and, with [stopOnEntry], at its first statement).
+  Future<void> run({bool debug = false, bool stopOnEntry = false}) async {
     final client = workspace.connection.client;
     if (client == null) {
       console.clear();
@@ -166,8 +191,11 @@ class ProjectSession extends ChangeNotifier {
 
     final usePreset = project.useStdin;
     final info = workspace.connection.info;
-    var nativeAot = project.nativeAot;
+    var nativeAot = project.nativeAot && !debug;
     console.clear();
+    if (debug && project.nativeAot) {
+      console.appendLine(ConsoleKind.system, '디버그 실행은 Native AOT 대신 JIT 로 실행합니다.');
+    }
     if (nativeAot && info != null && !info.nativeAot) {
       nativeAot = false;
       console.appendLine(
@@ -177,13 +205,17 @@ class ProjectSession extends ChangeNotifier {
     }
     console.appendLine(
       ConsoleKind.system,
-      '▶ ${project.fileName}  ·  ${project.language.displayName} ${project.languageVersion}  ·  ${project.configuration}'
+      '${debug ? '🐞 디버그' : '▶'} ${project.fileName}  ·  ${project.language.displayName} ${project.languageVersion}  ·  ${project.configuration}'
       '${nativeAot ? '  ·  Native AOT' : ''}${usePreset ? '  ·  미리 지정한 입력 사용' : ''}',
     );
     int? buildMs;
     phase = RunPhase.compiling;
     stdinOpen = false;
     lastExitCode = null;
+    debugging = false;
+    debugRequested = debug;
+    stopped = null;
+    _stopOnEntry = debug && stopOnEntry;
     tab = BottomTab.console;
     notifyListeners();
 
@@ -195,6 +227,9 @@ class ProjectSession extends ChangeNotifier {
       closeStdin: usePreset,
       configuration: project.configuration,
       nativeAot: nativeAot,
+      debug: debug,
+      breakpoints: project.breakpoints,
+      stopOnEntry: stopOnEntry,
     );
     _run = handle;
     await for (final e in handle.events) {
@@ -223,6 +258,36 @@ class ProjectSession extends ChangeNotifier {
           notifyListeners();
         case RunOutput(:final text, :final isError):
           console.append(isError ? ConsoleKind.stderr : ConsoleKind.stdout, text);
+        case RunDebug(state: 'on'):
+          debugging = true;
+          notifyListeners();
+        case RunDebug(state: 'unavailable', :final reason):
+          debugRequested = false;
+          notifyListeners();
+          console.appendLine(
+            ConsoleKind.systemError,
+            reason == 'fsharp' ? 'F# 은 디버거를 지원하지 않아 그냥 실행합니다.' : '디버거를 쓸 수 없어 그냥 실행합니다.',
+          );
+        case RunDebug(:final error):
+          debugRequested = false;
+          notifyListeners();
+          console.appendLine(ConsoleKind.systemError, '디버그 빌드를 만들지 못해 그냥 실행합니다. ${error ?? ''}'.trim());
+        case RunStopped(:final stop):
+          final entry = _stopOnEntry;
+          _stopOnEntry = false;
+          stopped = entry && stop.reason == 'pause' ? DebugStop.fromStop(stop, reason: 'entry') : stop;
+          tab = BottomTab.debug;
+          // Desktop: the editor takes focus so F10 / F11 work (the console's input field may have had it). Phones:
+          // focusing the editor would open the keyboard.
+          if (stop.line != null) reveal(stop.line!, stop.column, focus: !_touchPlatform);
+          controller.forceRepaint();
+          notifyListeners();
+        case RunContinued():
+          if (stopped != null) {
+            stopped = null;
+            controller.forceRepaint();
+            notifyListeners();
+          }
         case RunNotice(:final text, :final isError):
           console.appendLine(isError ? ConsoleKind.systemError : ConsoleKind.system, text);
         case RunExit(:final code, :final elapsedMs, :final compileFailed, :final buildFailed):
@@ -251,9 +316,7 @@ class ProjectSession extends ChangeNotifier {
     }
     if (identical(_run, handle)) {
       _run = null;
-      phase = RunPhase.idle;
-      stdinOpen = false;
-      notifyListeners();
+      _endRun();
     }
     handle.close();
   }
@@ -266,11 +329,75 @@ class ProjectSession extends ChangeNotifier {
       if (identical(_run, h)) {
         h.close();
         _run = null;
-        phase = RunPhase.idle;
-        stdinOpen = false;
-        notifyListeners();
+        _endRun();
       }
     });
+  }
+
+  void _endRun() {
+    phase = RunPhase.idle;
+    stdinOpen = false;
+    final wasStopped = stopped != null;
+    // Back to the program's output once the debugged program is gone.
+    if (tab == BottomTab.debug && (debugRequested || debugging)) tab = BottomTab.console;
+    debugging = false;
+    debugRequested = false;
+    stopped = null;
+    _stopOnEntry = false;
+    if (wasStopped) controller.forceRepaint();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- debugger
+
+  bool get canDebug => project.language != Language.fsharp;
+
+  static bool get _touchPlatform =>
+      defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// F5: continue when paused; otherwise debug (or just run when there are no breakpoints to stop at).
+  void startOrContinue() {
+    if (stopped != null) {
+      debugAction('continue');
+    } else if (!isBusy) {
+      run(debug: canDebug && project.breakpoints.isNotEmpty);
+    }
+  }
+
+  /// continue, stepIn, stepOver, stepOut or pause. Step commands when nothing runs start debugging at the first
+  /// statement.
+  void debugAction(String action) {
+    final h = _run;
+    if (h == null || !isBusy) {
+      if (action == 'stepIn' || action == 'stepOver') {
+        if (canDebug) run(debug: true, stopOnEntry: true);
+      }
+      return;
+    }
+    if (!debugging) return;
+    if (action == 'pause') {
+      if (stopped == null) h.debug(action);
+      return;
+    }
+    if (stopped == null) return;
+    h.debug(action);
+  }
+
+  void toggleBreakpoint(int line) {
+    final next = {...project.breakpoints};
+    if (!next.remove(line)) next.add(line);
+    project.breakpoints = next;
+    workspace.store.saveMeta(project);
+    if (debugging) _run?.setBreakpoints(next);
+    notifyListeners();
+  }
+
+  void clearBreakpoints() {
+    if (project.breakpoints.isEmpty) return;
+    project.breakpoints = {};
+    workspace.store.saveMeta(project);
+    if (debugging) _run?.setBreakpoints(const []);
+    notifyListeners();
   }
 
   void sendInput(String line) {
@@ -290,13 +417,13 @@ class ProjectSession extends ChangeNotifier {
   }
 
   /// Moves the caret to a diagnostic and focuses the editor.
-  void reveal(int line, int column) {
+  void reveal(int line, int column, {bool focus = true}) {
     if (controller.lineCount == 0) return;
     final l = line.clamp(0, controller.lineCount - 1);
     final c = column.clamp(0, controller.codeLines[l].text.length);
     controller.selection = CodeLineSelection.collapsed(index: l, offset: c);
     controller.makeCursorCenterIfInvisible();
-    focusNode.requestFocus();
+    if (focus) focusNode.requestFocus();
   }
 
   /// The most severe diagnostic touching the caret line.
@@ -319,7 +446,6 @@ class ProjectSession extends ChangeNotifier {
     required TextSpan textSpan,
     required TextStyle style,
   }) {
-    if (diagnostics.isEmpty) return textSpan;
     final length = codeLine.text.length;
     final ranges = <(int, int, Severity)>[];
     for (final d in diagnostics) {
@@ -336,7 +462,16 @@ class ProjectSession extends ChangeNotifier {
       }
       ranges.add((s, e, d.severity));
     }
-    if (ranges.isEmpty) return textSpan;
+
+    // The statement the debugger is paused at.
+    (int, int)? current;
+    final stop = stopped;
+    if (stop != null && stop.line != null && index >= stop.line! && index <= (stop.endLine ?? stop.line!)) {
+      final s = index == stop.line ? stop.column.clamp(0, length) : 0;
+      final e = index == stop.endLine && stop.endColumn > s ? stop.endColumn.clamp(0, length) : length;
+      if (e > s) current = (s, e);
+    }
+    if (ranges.isEmpty && current == null) return textSpan;
 
     final segments = <(String, TextStyle)>[];
     void flatten(InlineSpan span, TextStyle inherited) {
@@ -350,42 +485,41 @@ class ProjectSession extends ChangeNotifier {
 
     flatten(textSpan, style);
 
-    Severity? severityAt(int i) {
+    (Severity?, bool) markAt(int i) {
       Severity? best;
       for (final r in ranges) {
         if (i >= r.$1 && i < r.$2 && (best == null || r.$3.index < best.index)) best = r.$3;
       }
-      return best;
+      return (best, current != null && i >= current.$1 && i < current.$2);
     }
 
     final children = <TextSpan>[];
     var pos = 0;
     for (final (text, st) in segments) {
       var runStart = 0;
-      Severity? current = severityAt(pos);
+      var mark = markAt(pos);
       for (var i = 1; i <= text.length; i++) {
-        final next = i < text.length ? severityAt(pos + i) : null;
-        if (i == text.length || next != current) {
+        final next = i < text.length ? markAt(pos + i) : null;
+        if (i == text.length || next != mark) {
           final piece = text.substring(runStart, i);
-          children.add(
-            TextSpan(
-              text: piece,
-              style: current == null
-                  ? st
-                  : st.copyWith(
-                      decoration: TextDecoration.underline,
-                      decorationStyle: TextDecorationStyle.wavy,
-                      decorationThickness: 1.4,
-                      decorationColor: switch (current) {
-                        Severity.error => const Color(0xFFF87171),
-                        Severity.warning => const Color(0xFFFBBF24),
-                        Severity.info => const Color(0xFF60A5FA),
-                      },
-                    ),
-            ),
-          );
+          final (severity, paused) = mark;
+          var pieceStyle = st;
+          if (severity != null) {
+            pieceStyle = pieceStyle.copyWith(
+              decoration: TextDecoration.underline,
+              decorationStyle: TextDecorationStyle.wavy,
+              decorationThickness: 1.4,
+              decorationColor: switch (severity) {
+                Severity.error => const Color(0xFFF87171),
+                Severity.warning => const Color(0xFFFBBF24),
+                Severity.info => const Color(0xFF60A5FA),
+              },
+            );
+          }
+          if (paused) pieceStyle = pieceStyle.copyWith(backgroundColor: const Color(0x66EAB308));
+          children.add(TextSpan(text: piece, style: pieceStyle));
           runStart = i;
-          current = next;
+          if (next != null) mark = next;
         }
       }
       pos += text.length;

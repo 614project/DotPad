@@ -28,6 +28,9 @@ class Project {
 
   /// Build a native executable with .NET Native AOT instead of running on the JIT.
   bool nativeAot;
+
+  /// 0-based lines with a breakpoint.
+  Set<int> breakpoints = {};
   DateTime modified;
 
   /// Stable key: the file name, e.g. `Hello.cs`.
@@ -41,6 +44,7 @@ class Project {
     'useStdin': useStdin,
     if (release) 'configuration': 'Release',
     if (nativeAot) 'nativeAot': true,
+    if (breakpoints.isNotEmpty) 'breakpoints': (breakpoints.toList()..sort()),
   };
 
   void applyMeta(Map<String, dynamic>? json) {
@@ -50,6 +54,7 @@ class Project {
     useStdin = json['useStdin'] as bool? ?? useStdin;
     release = (json['configuration'] as String?)?.toLowerCase() == 'release';
     nativeAot = json['nativeAot'] as bool? ?? false;
+    breakpoints = {for (final l in (json['breakpoints'] as List? ?? const [])) (l as num).toInt()};
   }
 
   Map<String, dynamic> toJson() => {

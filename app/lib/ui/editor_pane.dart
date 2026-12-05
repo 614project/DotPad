@@ -69,18 +69,23 @@ class EditorPane extends StatelessWidget {
         ),
         hint: '여기에 코드를 입력하세요…',
         indicatorBuilder: (context, editingController, chunkController, notifier) {
-          return Row(
-            children: [
-              _DiagnosticGutter(session: session, notifier: notifier, fontSize: fontSize),
-              DefaultCodeLineNumber(
-                controller: editingController,
-                notifier: notifier,
-                minNumberCount: 3,
-                textStyle: codeStyle.copyWith(color: c.textFaint, fontSize: fontSize * 0.86),
-                focusedTextStyle: codeStyle.copyWith(color: c.textMuted, fontSize: fontSize * 0.86),
-              ),
-              DefaultCodeChunkIndicator(width: 18, controller: chunkController, notifier: notifier),
-            ],
+          // Tapping the gutter or a line number toggles a breakpoint (the fold markers keep their own taps).
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (d) => _toggleBreakpointAt(notifier, d.localPosition.dy),
+            child: Row(
+              children: [
+                _Gutter(session: session, notifier: notifier, fontSize: fontSize),
+                DefaultCodeLineNumber(
+                  controller: editingController,
+                  notifier: notifier,
+                  minNumberCount: 3,
+                  textStyle: codeStyle.copyWith(color: c.textFaint, fontSize: fontSize * 0.86),
+                  focusedTextStyle: codeStyle.copyWith(color: c.textMuted, fontSize: fontSize * 0.86),
+                ),
+                DefaultCodeChunkIndicator(width: 18, controller: chunkController, notifier: notifier),
+              ],
+            ),
           );
         },
         findBuilder: (context, controller, readOnly) => FindBar(controller: controller, readOnly: readOnly),
@@ -96,6 +101,19 @@ class EditorPane extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+extension on EditorPane {
+  void _toggleBreakpointAt(CodeIndicatorValueNotifier notifier, double dy) {
+    final value = notifier.value;
+    if (value == null) return;
+    for (final p in value.paragraphs) {
+      if (dy >= p.offset.dy && dy < p.offset.dy + p.height) {
+        session.toggleBreakpoint(p.index);
+        return;
+      }
+    }
   }
 }
 
@@ -119,17 +137,22 @@ class DotPadShortcuts extends CodeShortcutsActivatorsBuilder {
   }
 }
 
-/// Colored marks next to the line numbers for lines with errors or warnings.
-class _DiagnosticGutter extends StatelessWidget {
-  const _DiagnosticGutter({required this.session, required this.notifier, required this.fontSize});
+/// Left of the line numbers: breakpoints (red dots), the statement the debugger is paused at (yellow arrow) and
+/// lines with errors or warnings (a colored bar at the edge).
+class _Gutter extends StatelessWidget {
+  const _Gutter({required this.session, required this.notifier, required this.fontSize});
 
   final ProjectSession session;
   final CodeIndicatorValueNotifier notifier;
   final double fontSize;
 
+  static const breakpointColor = Color(0xFFE5484D);
+  static const pausedColor = Color(0xFFEAB308);
+
   @override
   Widget build(BuildContext context) {
     final c = DotPadColors.of(context);
+    final dot = (fontSize * 0.72).clamp(9.0, 14.0);
     return ListenableBuilder(
       listenable: Listenable.merge([notifier, session]),
       builder: (context, _) {
@@ -141,27 +164,52 @@ class _DiagnosticGutter extends StatelessWidget {
             final current = byLine[d.startLine];
             if (current == null || d.severity.index < current) byLine[d.startLine] = d.severity.index;
           }
+          final breakpoints = session.project.breakpoints;
+          final paused = session.stopped?.line;
           for (final p in value.paragraphs) {
             final sev = byLine[p.index];
-            if (sev == null) continue;
-            marks.add(
-              Positioned(
-                top: p.offset.dy + (p.height - 6) / 2,
-                left: 5,
-                child: Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: sev == 0 ? c.error : (sev == 1 ? c.warning : c.accent),
+            if (sev != null) {
+              marks.add(
+                Positioned(
+                  top: p.offset.dy + 3,
+                  left: 0,
+                  child: Container(
+                    width: 3,
+                    height: (p.height - 6).clamp(4.0, 100.0),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(2),
+                      color: sev == 0 ? c.error : (sev == 1 ? c.warning : c.accent),
+                    ),
                   ),
                 ),
-              ),
-            );
+              );
+            }
+            if (breakpoints.contains(p.index)) {
+              marks.add(
+                Positioned(
+                  top: p.offset.dy + (p.height - dot) / 2,
+                  left: 6,
+                  child: Container(
+                    width: dot,
+                    height: dot,
+                    decoration: const BoxDecoration(shape: BoxShape.circle, color: breakpointColor),
+                  ),
+                ),
+              );
+            }
+            if (paused == p.index) {
+              marks.add(
+                Positioned(
+                  top: p.offset.dy + (p.height - dot - 6) / 2,
+                  left: 3,
+                  child: Icon(Icons.play_arrow_rounded, size: dot + 6, color: pausedColor),
+                ),
+              );
+            }
           }
         }
         return SizedBox(
-          width: 14,
+          width: dot + 10,
           child: ClipRect(
             child: Stack(clipBehavior: Clip.none, children: marks),
           ),
