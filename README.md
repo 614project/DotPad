@@ -149,7 +149,8 @@ docker build -t dotpad . && docker run -p 8080:8080 dotpad
 
 - `CI` (`.github/workflows/ci.yml`): push · PR 마다 서버 빌드와 스모크 테스트, `dart format` · `flutter analyze` · 웹 빌드
 - `Release` (`.github/workflows/release.yml`): `v*` 태그를 push 하면 Windows · macOS · Linux 데스크톱, Android APK 를 빌드해
-  GitHub Release 에 올리고 Docker 이미지를 `ghcr.io/<owner>/dotpad` 에 올립니다. Actions 화면에서 직접 실행할 수도 있습니다.
+  GitHub Release 에 올리고 Docker 이미지를 `ghcr.io/<owner>/dotpad` 에 올립니다. Actions 화면에서 직접 실행할 수도 있으며,
+  이때 `version`(예: `v1.0.0`)을 넣으면 워크플로가 태그를 만들고 릴리스를 올립니다(비우면 워크플로 아티팩트만).
   Android 서명 키는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` 시크릿으로 넣습니다.
 
 ## 글꼴과 라이선스

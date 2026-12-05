@@ -1,12 +1,17 @@
 name: Release
 
-# Builds every distributable. Push a tag like v1.0.0 to publish a GitHub release,
-# or run it by hand (Actions → Release → Run workflow) to get the files as workflow artifacts.
+# Builds every distributable. Push a tag like v1.0.0 to publish a GitHub release, or run it by hand
+# (Actions → Release → Run workflow): with a version it tags the commit and publishes the release,
+# without one the files are kept as workflow artifacts only.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Release version to tag and publish, e.g. v1.0.0 (empty: artifacts only)'
+        required: false
+        default: ''
       server_url:
         description: 'Default DotPad server address baked into the Android app (optional)'
         required: false
@@ -109,7 +114,8 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/dotpad
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            type=semver,pattern={{version}},value=${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') || inputs.version != '' }}
             type=sha
       - uses: docker/build-push-action@v6
         with:
@@ -122,7 +128,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.version != ''
     needs: [desktop, android]
     runs-on: ubuntu-latest
     steps:
@@ -134,3 +140,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          tag_name: ${{ inputs.version || github.ref_name }}
+          target_commitish: ${{ github.sha }}
