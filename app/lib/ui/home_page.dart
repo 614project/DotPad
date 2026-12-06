@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/language.dart';
+import '../core/protocol.dart';
 import '../platform/platform.dart' as platform;
 import '../services/connection.dart';
 import '../services/settings.dart';
@@ -39,6 +40,9 @@ class _HomePageState extends State<HomePage> {
   late double _sidebarWidth = widget.settings.sidebarWidth;
   late double _panelFraction = widget.settings.panelFraction;
   _MobileView _mobileView = _MobileView.code;
+
+  /// Phones: the problems list above the bottom tabs of the code view is open.
+  bool _problemsOpen = false;
 
   Workspace get ws => widget.workspace;
   AppSettings get settings => widget.settings;
@@ -297,6 +301,14 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         if (s != null && keyboard && _mobileView == _MobileView.code) MobileKeyBar(session: s),
+        // Problems under the code; hidden while the on-screen keyboard is up (the key bar takes its place).
+        if (s != null && !keyboard && _mobileView == _MobileView.code)
+          _MobileProblems(
+            session: s,
+            open: _problemsOpen,
+            onToggle: () => setState(() => _problemsOpen = !_problemsOpen),
+            onRevealed: () => setState(() => _problemsOpen = false),
+          ),
         if (!keyboard || _mobileView == _MobileView.console)
           Container(
             height: 50,
@@ -329,6 +341,83 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Phones: a bar with the error and warning counts and the first error under the code view; tapping it opens the
+/// problems list, and picking a problem moves the caret there.
+class _MobileProblems extends StatelessWidget {
+  const _MobileProblems({required this.session, required this.open, required this.onToggle, required this.onRevealed});
+
+  final ProjectSession session;
+  final bool open;
+  final VoidCallback onToggle;
+  final VoidCallback onRevealed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final errors = session.errorCount;
+        final warnings = session.warningCount;
+        final first =
+            session.diagnostics.where((d) => d.severity == Severity.error).firstOrNull ??
+            session.diagnostics.where((d) => d.severity == Severity.warning).firstOrNull;
+        final style = TextStyle(fontSize: 12.5, color: c.textMuted);
+        return Container(
+          decoration: BoxDecoration(
+            color: c.surface,
+            border: Border(top: BorderSide(color: c.border)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: onToggle,
+                child: SizedBox(
+                  height: 38,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        Icon(Icons.cancel_outlined, size: 15, color: errors > 0 ? c.error : c.textFaint),
+                        const SizedBox(width: 4),
+                        Text('$errors', style: style),
+                        const SizedBox(width: 10),
+                        Icon(Icons.warning_amber_rounded, size: 15, color: warnings > 0 ? c.warning : c.textFaint),
+                        const SizedBox(width: 4),
+                        Text('$warnings', style: style),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            first == null ? '문제 없음' : '${first.startLine + 1}줄: ${first.message.replaceAll('\n', ' ')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style.copyWith(
+                              color: first == null
+                                  ? c.textFaint
+                                  : (first.severity == Severity.error ? c.error : c.warning),
+                            ),
+                          ),
+                        ),
+                        Icon(open ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up, size: 18, color: c.textMuted),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (open)
+                SizedBox(
+                  height: (MediaQuery.sizeOf(context).height * 0.32).clamp(120.0, 320.0),
+                  child: ProblemsView(session: session, focusEditor: false, onRevealed: onRevealed),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -4,7 +4,7 @@ C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로
 파일 하나가 곧 프로젝트이며, 별도의 프로젝트 설정이나 패키지 설치 없이 `Ctrl+P` 로 프로젝트를 빠르게 오가며 작업합니다.
 
 - **언어**: C# · F# · VB.NET (.NET 11 SDK 내장)
-- **편집기**: 문법 강조, 자동 완성(문서 미리 보기 포함), 실시간 문법 검사(물결 밑줄 · 거터 표시 · 문제 목록), 찾기/바꾸기, 괄호·따옴표 자동 닫기
+- **편집기**: 문법 강조, 자동 완성(문서 미리 보기 포함), 실시간 문법 검사(물결 밑줄 · 문제 목록, 휴대폰은 코드 화면 아래 문제 막대), 찾기/바꾸기, 괄호·따옴표 자동 닫기
 - **언어 버전 선택**: C# 7.3 ~ 15 / preview, F# 4.6 ~ 11 / preview, VB 14 ~ 17.13
 - **빌드 구성**: 프로젝트마다 Debug / Release, 그리고 .NET Native AOT(네이티브 실행 파일로 빌드해서 실행) 선택
 - **디버거**: 중단점, 한 단계씩 실행(한 단계씩 코드 실행 · 프로시저 단위 실행 · 프로시저 나가기), 일시 중지, 지역 변수(컬렉션 · 객체 펼쳐 보기)와 호출 스택, 처리되지 않은 예외에서 멈춤 (C# · VB)
@@ -165,7 +165,9 @@ docker build -t dotpad . && docker run -p 8080:8080 dotpad
 - `CI` (`.github/workflows/ci.yml`): push · PR 마다 서버 빌드와 스모크 테스트, `dart format` · `flutter analyze` · 웹 빌드
 - `Release` (`.github/workflows/release.yml`): `v*` 태그를 push 하면 Windows · macOS · Linux 데스크톱, Android APK 를 빌드해
   GitHub Release 에 올리고 Docker 이미지를 `ghcr.io/<owner>/dotpad` 에 올립니다. Actions 화면에서 직접 실행할 수도 있으며,
-  이때 `version`(예: `v1.0.0`)을 넣으면 워크플로가 태그를 만들고 릴리스를 올립니다(비우면 워크플로 아티팩트만).
+  이때 `version`(예: `v1.0.0`)을 넣으면 그 버전의 초안(draft) 릴리스를 만들고(GitHub 에서 게시하면 태그가 생김),
+  비우면 워크플로 아티팩트만 남깁니다. 아티팩트는 설치 파일마다 따로(압축하지 않은 파일 그대로) 올라가므로
+  필요한 것만 받으면 됩니다 (예: `DotPad-android-arm64-v8a.apk`).
   Android 서명 키는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` 시크릿으로 넣습니다.
 
 ## 글꼴과 라이선스

@@ -137,8 +137,8 @@ class DotPadShortcuts extends CodeShortcutsActivatorsBuilder {
   }
 }
 
-/// Left of the line numbers: breakpoints (red dots), the statement the debugger is paused at (yellow arrow) and
-/// lines with errors or warnings (a colored bar at the edge).
+/// Left of the line numbers: breakpoints (red dots) and the statement the debugger is paused at (yellow arrow).
+/// Errors and warnings are shown in the text only, as wavy underlines.
 class _Gutter extends StatelessWidget {
   const _Gutter({required this.session, required this.notifier, required this.fontSize});
 
@@ -151,7 +151,6 @@ class _Gutter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = DotPadColors.of(context);
     final dot = (fontSize * 0.72).clamp(9.0, 14.0);
     return ListenableBuilder(
       listenable: Listenable.merge([notifier, session]),
@@ -159,36 +158,14 @@ class _Gutter extends StatelessWidget {
         final value = notifier.value;
         final marks = <Widget>[];
         if (value != null) {
-          final byLine = <int, int>{};
-          for (final d in session.diagnostics) {
-            final current = byLine[d.startLine];
-            if (current == null || d.severity.index < current) byLine[d.startLine] = d.severity.index;
-          }
           final breakpoints = session.project.breakpoints;
           final paused = session.stopped?.line;
           for (final p in value.paragraphs) {
-            final sev = byLine[p.index];
-            if (sev != null) {
-              marks.add(
-                Positioned(
-                  top: p.offset.dy + 3,
-                  left: 0,
-                  child: Container(
-                    width: 3,
-                    height: (p.height - 6).clamp(4.0, 100.0),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(2),
-                      color: sev == 0 ? c.error : (sev == 1 ? c.warning : c.accent),
-                    ),
-                  ),
-                ),
-              );
-            }
             if (breakpoints.contains(p.index)) {
               marks.add(
                 Positioned(
                   top: p.offset.dy + (p.height - dot) / 2,
-                  left: 6,
+                  left: 5,
                   child: Container(
                     width: dot,
                     height: dot,

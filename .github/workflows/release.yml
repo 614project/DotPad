@@ -57,12 +57,16 @@ jobs:
         if: matrix.name == 'windows'
         shell: pwsh
         run: ./scripts/build-desktop.ps1
-      - uses: actions/upload-artifact@v4
+      - name: Find the package
+        id: package
+        shell: bash
+        run: echo "file=$(ls dist/DotPad-*.tar.gz dist/DotPad-*.zip 2>/dev/null | head -n 1)" >> "$GITHUB_OUTPUT"
+      # Each package is its own artifact, uploaded as is (not zipped again): download only what you need.
+      - uses: actions/upload-artifact@v7
         with:
-          name: DotPad-${{ matrix.name }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
+          path: ${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-latest
@@ -93,10 +97,22 @@ jobs:
       - env:
           SERVER_URL: ${{ inputs.server_url || vars.DOTPAD_SERVER_URL }}
         run: scripts/build-android.sh "$SERVER_URL"
-      - uses: actions/upload-artifact@v4
+      # One artifact per ABI, each the APK itself (not zipped): download only the one for your device.
+      - uses: actions/upload-artifact@v7
         with:
-          name: DotPad-android
-          path: dist/*.apk
+          path: dist/DotPad-android-arm64-v8a.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/DotPad-android-x86_64.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/DotPad-android-armeabi-v7a.apk
+          archive: false
+          if-no-files-found: error
 
   docker:
     uses: ./.github/workflows/docker.yml
@@ -111,7 +127,7 @@ jobs:
     needs: [desktop, android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           # Only the app builds: the Docker job also uploads a build record, which is not a release file.

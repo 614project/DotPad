@@ -411,9 +411,13 @@ class _InputEditorState extends State<InputEditor> {
 }
 
 class ProblemsView extends StatelessWidget {
-  const ProblemsView({super.key, required this.session});
+  const ProblemsView({super.key, required this.session, this.focusEditor = true, this.onRevealed});
 
   final ProjectSession session;
+
+  /// Whether picking a problem focuses the editor (phones: no, that would open the keyboard).
+  final bool focusEditor;
+  final VoidCallback? onRevealed;
 
   @override
   Widget build(BuildContext context) {
@@ -446,7 +450,10 @@ class ProblemsView extends StatelessWidget {
           Severity.info => (Icons.info_outline, c.accent),
         };
         return InkWell(
-          onTap: () => session.reveal(d.startLine, d.startColumn),
+          onTap: () {
+            session.reveal(d.startLine, d.startColumn, focus: focusEditor);
+            onRevealed?.call();
+          },
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Row(
