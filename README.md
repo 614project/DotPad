@@ -169,6 +169,11 @@ docker build -t dotpad . && docker run -p 8080:8080 dotpad
   비우면 워크플로 아티팩트만 남깁니다. 아티팩트는 설치 파일마다 따로(압축하지 않은 파일 그대로) 올라가므로
   필요한 것만 받으면 됩니다 (예: `DotPad-android-arm64-v8a.apk`).
   Android 서명 키는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` 시크릿으로 넣습니다.
+  **이 시크릿이 없으면 빌드할 때마다 임시 키로 서명되어 새 APK 가 설치된 앱을 업데이트하지 못합니다** (워크플로가 경고를 띄움).
+  키 만들기: `keytool -genkeypair -keystore dotpad-release.jks -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 36500 -alias dotpad`
+  → `base64 -w0 dotpad-release.jks` 결과를 `ANDROID_KEYSTORE_BASE64` 에, 비밀번호를 두 비밀번호 시크릿에, `dotpad` 를 `ANDROID_KEY_ALIAS` 에.
+  키 파일은 따로 안전하게 보관하세요(잃어버리면 더는 업데이트할 수 없음). 저장소에는 절대 올리지 마세요.
+  Android 버전 코드는 릴리스 워크플로 실행 번호라서 릴리스마다 커지고, 버전 이름은 입력한 `version` 을 따릅니다.
 
 ## 글꼴과 라이선스
 
