@@ -489,6 +489,109 @@ class _CodeEditorState extends State<CodeEditor> {
     super.didUpdateWidget(oldWidget);
   }
 
+  /// Keys from the soft keyboard (and a hardware keyboard) on phones. Keyboards send arrow keys for their
+  /// space-bar cursor drag; without handling them here, the app's default shortcuts turn them into focus
+  /// traversal and the cursor never moves.
+  KeyEventResult _onMobileKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    final bool shift = keyboard.isShiftPressed;
+    final LogicalKeyboardKey key = event.logicalKey;
+    final bool readOnly = widget.readOnly ?? false;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      // A hardware keyboard (or a keyboard app with a Ctrl key). Anything else goes on to the app's shortcuts.
+      if (key == LogicalKeyboardKey.keyA) {
+        _editingController.selectAll();
+      } else if (key == LogicalKeyboardKey.keyC) {
+        _editingController.copy();
+      } else if (key == LogicalKeyboardKey.keyX && !readOnly) {
+        _editingController.cut();
+      } else if (key == LogicalKeyboardKey.keyV && !readOnly) {
+        _editingController.paste();
+      } else if (key == LogicalKeyboardKey.keyZ && !readOnly) {
+        shift ? _editingController.redo() : _editingController.undo();
+      } else if (key == LogicalKeyboardKey.keyY && !readOnly) {
+        _editingController.redo();
+      } else if (key == LogicalKeyboardKey.arrowLeft) {
+        shift ? _editingController.extendSelectionToWordBoundaryBackward()
+          : _editingController.moveCursorToWordBoundaryBackward();
+      } else if (key == LogicalKeyboardKey.arrowRight) {
+        shift ? _editingController.extendSelectionToWordBoundaryForward()
+          : _editingController.moveCursorToWordBoundaryForward();
+      } else if (key == LogicalKeyboardKey.home) {
+        shift ? _editingController.extendSelectionToPageStart() : _editingController.moveCursorToPageStart();
+      } else if (key == LogicalKeyboardKey.end) {
+        shift ? _editingController.extendSelectionToPageEnd() : _editingController.moveCursorToPageEnd();
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    if (readOnly && (key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.tab)) {
+      return KeyEventResult.ignored;
+    }
+    // The completion popup takes up / down and Tab while it shows (Enter stays a new line on phones).
+    final Intent? popupIntent = key == LogicalKeyboardKey.arrowUp ? const CodeShortcutCursorMoveIntent(AxisDirection.up)
+      : key == LogicalKeyboardKey.arrowDown ? const CodeShortcutCursorMoveIntent(AxisDirection.down)
+      : key == LogicalKeyboardKey.tab && !shift ? const CodeShortcutIndentIntent()
+      : null;
+    if (popupIntent != null && _invokeIfEnabled(popupIntent)) {
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      shift ? _editingController.applyOutdent() : _editingController.applyIndent();
+    } else if (key == LogicalKeyboardKey.backspace) {
+      _editingController.deleteBackward();
+    } else if (key == LogicalKeyboardKey.delete) {
+      _editingController.deleteForward();
+    } else if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
+      _editingController.applyNewLine();
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      _moveOrExtend(AxisDirection.left, shift);
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      _moveOrExtend(AxisDirection.right, shift);
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      _moveOrExtend(AxisDirection.up, shift);
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      _moveOrExtend(AxisDirection.down, shift);
+    } else if (key == LogicalKeyboardKey.home) {
+      shift ? _editingController.extendSelectionToLineStart() : _editingController.moveCursorToLineStart();
+    } else if (key == LogicalKeyboardKey.end) {
+      shift ? _editingController.extendSelectionToLineEnd() : _editingController.moveCursorToLineEnd();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    _editingController.makeCursorVisible();
+    return KeyEventResult.handled;
+  }
+
+  bool _invokeIfEnabled(Intent intent) {
+    final BuildContext? context = _focusNode.context;
+    if (context == null) {
+      return false;
+    }
+    final Action<Intent>? action = Actions.maybeFind<Intent>(context, intent: intent);
+    if (action == null) {
+      return false;
+    }
+    if (!action.isEnabled(intent)) {
+      return false;
+    }
+    Actions.of(context).invokeAction(action, intent, context);
+    return true;
+  }
+
+  void _moveOrExtend(AxisDirection direction, bool shift) {
+    if (shift) {
+      _editingController.extendSelection(direction);
+    } else {
+      _editingController.moveCursor(direction);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -562,16 +665,7 @@ class _CodeEditorState extends State<CodeEditor> {
       child = Focus(
         autofocus: autofocus,
         focusNode: _focusNode,
-        onKey: (node, event) {
-          if (event.isKeyPressed(LogicalKeyboardKey.backspace)) {
-            _editingController.deleteBackward();
-            return KeyEventResult.handled;
-          } else if (event.isKeyPressed(LogicalKeyboardKey.enter)) {
-            _editingController.applyNewLine();
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
+        onKeyEvent: (node, event) => _onMobileKey(event),
         includeSemantics: false,
         debugLabel: 'CodeEditor',
         child: detector

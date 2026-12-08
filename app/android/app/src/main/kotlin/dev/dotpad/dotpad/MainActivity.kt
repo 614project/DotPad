@@ -1,13 +1,60 @@
 package dev.dotpad.dotpad
 
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.zip.ZipInputStream
 
 class MainActivity : FlutterActivity() {
+    /**
+     * The engine holds back keyboard insets while the keyboard animates (Android 11+). If the app goes to the
+     * background in the middle of that animation, the animation never ends and Flutter keeps the half-way
+     * keyboard height: the key bar floats at mid-screen with no keyboard. Once the window is back, hand the
+     * real insets to Flutter when no keyboard is showing.
+     */
+    private val resyncInsets = Runnable {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@Runnable
+        val decor = window?.decorView ?: return@Runnable
+        val flutterView = findFlutterView(decor) ?: return@Runnable
+        val insets = flutterView.rootWindowInsets ?: return@Runnable
+        if (!insets.isVisible(WindowInsets.Type.ime())) {
+            flutterView.onApplyWindowInsets(insets)
+        }
+    }
+
+    private fun resyncInsetsSoon() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val decor = window?.decorView ?: return
+        decor.removeCallbacks(resyncInsets)
+        decor.postDelayed(resyncInsets, 400)
+    }
+
+    private fun findFlutterView(view: View): FlutterView? {
+        if (view is FlutterView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findFlutterView(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resyncInsetsSoon()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) resyncInsetsSoon()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dotpad/runtime").setMethodCallHandler { call, result ->

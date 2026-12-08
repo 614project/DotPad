@@ -10,6 +10,7 @@ import '../services/completion.dart';
 import '../services/workspace.dart';
 import 'common.dart';
 import 'find_bar.dart';
+import 'selection_toolbar.dart';
 import 'theme.dart';
 
 class EditorPane extends StatelessWidget {
@@ -47,6 +48,7 @@ class EditorPane extends StatelessWidget {
         focusNode: session.focusNode,
         autofocus: true,
         wordWrap: wordWrap,
+        toolbarController: isTouchPlatform ? mobileSelectionToolbar : null,
         padding: const EdgeInsets.fromLTRB(8, 10, 24, 120),
         style: CodeEditorStyle(
           fontSize: fontSize,

@@ -111,6 +111,25 @@ void main() {
     expect(controller.selection, const CodeLineSelection.collapsed(index: 1, offset: 0));
   }, variant: _android);
 
+  testWidgets('arrow keys from the space-bar drag move the caret, not the focus', (tester) async {
+    final controller = CodeLineEditingController.fromText('abc\ndef');
+    await _pumpEditor(tester, controller);
+    controller.selection = const CodeLineSelection.collapsed(index: 1, offset: 1);
+    await tester.pumpAndSettle();
+
+    // Gboard sends DPAD keys while the space bar is dragged.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft, platform: 'android');
+    await tester.pumpAndSettle();
+    expect(controller.selection, const CodeLineSelection.collapsed(index: 1, offset: 0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft, platform: 'android');
+    await tester.pumpAndSettle();
+    expect(controller.selection, const CodeLineSelection.collapsed(index: 0, offset: 3));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown, platform: 'android');
+    await tester.pumpAndSettle();
+    expect(controller.selection.extentIndex, 1);
+    expect(_lastSentText(tester), '${_marker}def$_marker', reason: 'the keyboard follows the caret');
+  }, variant: _android);
+
   testWidgets('caret moves inside the line stay on the line', (tester) async {
     final controller = CodeLineEditingController.fromText('abc\ndef');
     final client = await _pumpEditor(tester, controller);

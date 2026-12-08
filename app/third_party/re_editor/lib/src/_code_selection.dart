@@ -30,6 +30,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
   bool _dragging = false;
   DateTime? _pointerTapTimestamp;
   Offset? _pointerTapPosition;
+  bool _tapStartedFocused = false;
   bool? _handleByNextEvent;
   bool _longPressOnSelection = false;
   CodeLineSelection? _anchorSelection;
@@ -87,6 +88,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           _onMobileTapUp(details.globalPosition);
         },
         onTapDown: (details) {
+          _tapStartedFocused = render.hasFocus;
           if (!render.hasFocus) {
             _onMobileTapDown(details.globalPosition);
           }
@@ -185,9 +187,16 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
     } else {
       _pointerTapTimestamp = now;
       _pointerTapPosition = position;
+      final CodeLineSelection before = widget.controller.selection;
       _selectPosition(position, _SelectionChangedCause.tapUp);
-      widget.selectionOverlayController.hideHandle();
-      widget.selectionOverlayController.hideToolbar();
+      if (_tapStartedFocused && before.isCollapsed && widget.controller.selection == before) {
+        // DotPad: tapping the caret itself offers paste, as Android text fields do.
+        widget.selectionOverlayController.showHandle(context);
+        widget.selectionOverlayController.showToolbar(context, position);
+      } else {
+        widget.selectionOverlayController.hideHandle();
+        widget.selectionOverlayController.hideToolbar();
+      }
     }
     widget.inputController.ensureInput();
   }

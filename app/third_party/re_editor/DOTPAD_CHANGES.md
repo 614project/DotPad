@@ -16,3 +16,8 @@ DotPad needs completion prompts that arrive asynchronously from the language ser
   every word), and accepting a prompt commits the composition first (`_code_editable.dart`).
 - The prompt overlay stays above the on-screen keyboard (`_code_autocomplete.dart`).
 - `CodeAutocompleteResult.apply` lets a prompt insert itself (DotPad's multi-line snippets).
+- Android / iOS key events (`_onMobileKey` in `code_editor.dart`): arrow keys, Home / End, Tab, Delete and
+  Ctrl+A / C / X / V / Z / Y are handled by the editor. Keyboards send arrow keys for their space-bar
+  cursor drag, and without this the app's default shortcuts turned them into focus traversal. Up / Down /
+  Tab still go to the completion popup while it shows.
+- Tapping the caret again (`_onMobileTapUp`) shows the selection toolbar with Paste, as Android fields do.
