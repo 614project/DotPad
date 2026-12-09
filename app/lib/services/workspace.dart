@@ -12,6 +12,8 @@ import '../core/protocol.dart';
 import 'client.dart';
 import 'completion.dart';
 import 'connection.dart';
+import 'editor_commands.dart';
+import 'language_commands.dart';
 import 'project_store.dart';
 import 'settings.dart';
 
@@ -24,7 +26,7 @@ enum RunPhase {
   running,
 }
 
-enum BottomTab { console, input, problems, debug }
+enum BottomTab { console, input, problems, debug, references }
 
 /// Everything DotPad keeps for an open project: the editing controller (with its undo history),
 /// diagnostics, console output and the running program.
@@ -37,13 +39,29 @@ class ProjectSession extends ChangeNotifier {
     );
     _lastText = project.code;
     controller.addListener(_onChanged);
+    multiCursor = CodeMultiCursorController(controller);
     completion = CompletionEngine(this);
+    language = LanguageCommands(this);
+    commands = EditorCommands(controller, lineComment: project.language.lineComment, multiCursor: multiCursor);
+    find = CodeFindController(controller);
   }
 
   final Workspace workspace;
   final Project project;
   late final CodeLineEditingController controller;
+
+  /// Extra carets: box selection (Shift+Alt+arrows, Alt+drag), Ctrl+Alt+click, Shift+Alt+. and Shift+Alt+;.
+  late final CodeMultiCursorController multiCursor;
   late final CompletionEngine completion;
+
+  /// Rename, format, go to definition, find all references and quick info.
+  late final LanguageCommands language;
+
+  /// Line, comment, case, selection and folding commands of the keymap.
+  late final EditorCommands commands;
+
+  /// The find bar (Ctrl+F, Ctrl+H, F3).
+  late final CodeFindController find;
   final ConsoleBuffer console = ConsoleBuffer();
   final CodeScrollController scroll = CodeScrollController();
   final FocusNode focusNode = FocusNode(debugLabel: 'editor');
@@ -471,7 +489,12 @@ class ProjectSession extends ChangeNotifier {
       final e = index == stop.endLine && stop.endColumn > s ? stop.endColumn.clamp(0, length) : length;
       if (e > s) current = (s, e);
     }
-    if (ranges.isEmpty && current == null) return textSpan;
+    // The references being renamed (Ctrl+R, Ctrl+R).
+    final renamed = <(int, int)>[
+      for (final r in language.rename?.currentSpans ?? const <SymbolSpan>[])
+        if (r.line == index && r.endColumn > r.column) (r.column.clamp(0, length), r.endColumn.clamp(0, length)),
+    ];
+    if (ranges.isEmpty && current == null && renamed.isEmpty) return textSpan;
 
     final segments = <(String, TextStyle)>[];
     void flatten(InlineSpan span, TextStyle inherited) {
@@ -485,12 +508,12 @@ class ProjectSession extends ChangeNotifier {
 
     flatten(textSpan, style);
 
-    (Severity?, bool) markAt(int i) {
+    (Severity?, bool, bool) markAt(int i) {
       Severity? best;
       for (final r in ranges) {
         if (i >= r.$1 && i < r.$2 && (best == null || r.$3.index < best.index)) best = r.$3;
       }
-      return (best, current != null && i >= current.$1 && i < current.$2);
+      return (best, current != null && i >= current.$1 && i < current.$2, renamed.any((r) => i >= r.$1 && i < r.$2));
     }
 
     final children = <TextSpan>[];
@@ -502,7 +525,7 @@ class ProjectSession extends ChangeNotifier {
         final next = i < text.length ? markAt(pos + i) : null;
         if (i == text.length || next != mark) {
           final piece = text.substring(runStart, i);
-          final (severity, paused) = mark;
+          final (severity, paused, renaming) = mark;
           var pieceStyle = st;
           if (severity != null) {
             pieceStyle = pieceStyle.copyWith(
@@ -517,6 +540,7 @@ class ProjectSession extends ChangeNotifier {
             );
           }
           if (paused) pieceStyle = pieceStyle.copyWith(backgroundColor: const Color(0x66EAB308));
+          if (renaming) pieceStyle = pieceStyle.copyWith(backgroundColor: const Color(0x5534D399));
           children.add(TextSpan(text: piece, style: pieceStyle));
           runStart = i;
           if (next != null) mark = next;
@@ -533,6 +557,9 @@ class ProjectSession extends ChangeNotifier {
     _diagTimer?.cancel();
     _run?.close();
     controller.removeListener(_onChanged);
+    multiCursor.dispose();
+    language.dispose();
+    find.dispose();
     controller.dispose();
     scroll.dispose();
     focusNode.dispose();

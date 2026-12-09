@@ -88,6 +88,15 @@ api.MapPost("/completion", async (CodeRequest req, CancellationToken ct) =>
 api.MapPost("/completion/describe", async (CodeRequest req, CancellationToken ct) =>
     Results.Ok(new { text = await hub.DescribeAsync(req.Language, req.Code ?? "", req.LanguageVersion, req.Line, req.Column, req.Label ?? "", ct) }));
 
+api.MapPost("/symbol", async (CodeRequest req, CancellationToken ct) =>
+    Results.Ok(new { symbol = await hub.SymbolAsync(req.Language, req.Code ?? "", req.LanguageVersion, req.Line, req.Column, ct) }));
+
+api.MapPost("/rename", async (CodeRequest req, CancellationToken ct) =>
+    Results.Ok(await hub.RenameAsync(req.Language, req.Code ?? "", req.LanguageVersion, req.Line, req.Column, req.NewName ?? "", ct)));
+
+api.MapPost("/format", async (CodeRequest req, CancellationToken ct) =>
+    Results.Ok(await hub.FormatAsync(req.Language, req.Code ?? "", req.LanguageVersion, req.StartLine, req.EndLine, ct)));
+
 api.Map("/run", async (HttpContext ctx) =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest)
@@ -215,4 +224,5 @@ static void WatchParent(WebApplication app, DotPadOptions options)
     }
 }
 
-sealed record CodeRequest(string Language, string? LanguageVersion, string? Code, int Line, int Column, string? Label);
+sealed record CodeRequest(string Language, string? LanguageVersion, string? Code, int Line, int Column, string? Label,
+    string? NewName = null, int? StartLine = null, int? EndLine = null);

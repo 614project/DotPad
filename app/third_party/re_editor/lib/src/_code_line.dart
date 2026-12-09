@@ -734,7 +734,7 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
   }
 
   @override
-  void extendSelectionToWordBoundaryForward() {
+  void extendSelectionToWordBoundaryBackward() {
     if (selection.extentOffset == 0) {
       final int newIndex = selection.extentIndex - 1;
 
@@ -794,7 +794,7 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
   }
 
   @override
-  void extendSelectionToWordBoundaryBackward() {
+  void extendSelectionToWordBoundaryForward() {
     if (selection.extentOffset == extentLine.text.length) {
       final int newIndex = selection.extentIndex + 1;
 
@@ -1087,6 +1087,12 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
   @override
   void makeCursorCenterIfInvisible() {
     _render?.makePositionCenterIfInvisible(selection.extent);
+  }
+
+  @override
+  Offset? positionScreenOffset(CodeLinePosition position,
+      {bool bottom = false}) {
+    return _render?.calculateTextPositionScreenOffset(position, bottom);
   }
 
   @override
@@ -2343,6 +2349,12 @@ class _CodeLineEditingControllerDelegate implements CodeLineEditingController {
   @override
   void makeCursorCenterIfInvisible() {
     _delegate.makeCursorCenterIfInvisible();
+  }
+
+  @override
+  Offset? positionScreenOffset(CodeLinePosition position,
+      {bool bottom = false}) {
+    return _delegate.positionScreenOffset(position, bottom: bottom);
   }
 
   @override

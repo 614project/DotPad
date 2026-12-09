@@ -21,3 +21,11 @@ DotPad needs completion prompts that arrive asynchronously from the language ser
   cursor drag, and without this the app's default shortcuts turned them into focus traversal. Up / Down /
   Tab still go to the completion popup while it shows.
 - Tapping the caret again (`_onMobileTapUp`) shows the selection toolbar with Paste, as Android fields do.
+- Multiple carets (`code_multi_cursor.dart`, `CodeEditor.multiCursorController`): Visual Studio box selection
+  (Shift+Alt+arrows, Alt+drag), Ctrl+Alt+click, Shift+Alt+. / ; / , (carets at matches). Typing, Backspace /
+  Delete, Enter, Tab, cut / copy / paste and caret moves apply at every caret as one undo step. The keyboard
+  input goes through `_CodeInputController.multiCursor` (`_code_input.dart`); the extra selections and
+  carets are painted by `_CodeFieldRender.extraSelections`, and `columnPositionAt` maps a point to a
+  (line, column) past the line end for box selection.
+- `extendSelectionToWordBoundaryForward` / `Backward` were swapped (forward moved left); fixed, and the
+  default Alt+Shift+arrow bindings swapped back to match.

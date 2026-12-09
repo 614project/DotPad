@@ -140,6 +140,24 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
       return;
     }
 
+    final CodeMultiCursorController? multi = multiCursor;
+    if (multi != null && multi.isActive && _remoteEditingValue != null) {
+      TextEditingValue newValue = _remoteEditingValue!;
+      for (final TextEditingDelta delta in textEditingDeltas) {
+        newValue = delta.apply(newValue);
+      }
+      final bool newLine = newValue.text.replaceAll(_kPrefix, '').length ==
+          _remoteEditingValue!.text.replaceAll(_kPrefix, '').length + 1 && newValue.text.contains('\n');
+      if (multi._applyInput(_remoteEditingValue!, newValue)) {
+        if (!newLine) {
+          _remoteEditingValue = newValue;
+        }
+        _updateRemoteEditingValueIfNeeded();
+        notifyListeners();
+        return;
+      }
+    }
+
     if (textEditingDeltas.any((delta) => delta is TextEditingDeltaInsertion && delta.textInserted == '\n')) {
       TextEditingValue newValue = _remoteEditingValue!;
       for (final TextEditingDelta delta in textEditingDeltas) {
@@ -370,6 +388,9 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
   }
 
   bool get _hasInputConnection => _textInputConnection?.attached ?? false;
+
+  /// DotPad: typing goes to every caret while several are active.
+  CodeMultiCursorController? multiCursor;
 
   /// DotPad: moves the caret to the end of the previous line (-1) or the start of the next line (1), then
   /// tells the keyboard about the line it is on now.

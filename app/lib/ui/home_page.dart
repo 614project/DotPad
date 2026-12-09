@@ -7,6 +7,7 @@ import '../core/language.dart';
 import '../core/protocol.dart';
 import '../platform/platform.dart' as platform;
 import '../services/connection.dart';
+import '../services/editor_keymap.dart';
 import '../services/settings.dart';
 import '../services/workspace.dart';
 import 'common.dart';
@@ -15,6 +16,7 @@ import 'debug_panel.dart';
 import 'dialogs.dart';
 import 'editor_pane.dart';
 import 'sidebar.dart';
+import 'vs_keymap.dart';
 import 'theme.dart';
 
 class RunIntent extends Intent {
@@ -47,6 +49,18 @@ class _HomePageState extends State<HomePage> {
   Workspace get ws => widget.workspace;
   AppSettings get settings => widget.settings;
 
+  /// Visual Studio's editor shortcuts and chords (Ctrl+K, Ctrl+C ...), while the editor has focus.
+  late final EditorKeymap _keymap = EditorKeymap(
+    visualStudioCommands(
+      active: () => ws.active,
+      goToLine: (s) => showGoToLineDialog(context, s),
+      goToAll: () => showQuickSwitcher(context, ws),
+      toggleWordWrap: () => settings.wordWrap = !settings.wordWrap,
+      showPanel: _showPanel,
+      lineHeight: () => settings.editorFontSize * 1.5,
+    ),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -56,13 +70,25 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onFunctionKey);
+    _keymap.dispose();
     super.dispose();
   }
 
   /// Run and debugger keys work wherever focus is (the variables view, the console, or nowhere after the focused
   /// field went away), as long as no dialog is open.
   bool _onFunctionKey(KeyEvent e) {
-    if (e is! KeyDownEvent || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final s = ws.active;
+    if (s != null && s.focusNode.hasFocus) {
+      if (_keymap.handle(e, HardwareKeyboard.instance)) return true;
+      if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape && s.language.quickInfo.value != null) {
+        s.language.hideQuickInfo();
+        return true;
+      }
+    } else {
+      _keymap.cancel();
+    }
+    if (e is! KeyDownEvent) return false;
     for (final MapEntry(key: activator, value: action) in _functionKeys.entries) {
       if (activator.accepts(e, HardwareKeyboard.instance)) {
         action();
@@ -225,7 +251,12 @@ class _HomePageState extends State<HomePage> {
         child: PillButton(icon: Icons.add, label: '새 프로젝트', onPressed: () => showNewProjectDialog(context, ws)),
       );
     }
-    return EditorPane(session: s, fontSize: settings.editorFontSize, wordWrap: settings.wordWrap);
+    return EditorPane(
+      session: s,
+      fontSize: settings.editorFontSize,
+      wordWrap: settings.wordWrap,
+      keymapHint: _keymap.hint,
+    );
   }
 
   Widget _wideBody() {

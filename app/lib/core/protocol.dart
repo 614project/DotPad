@@ -281,3 +281,84 @@ class DebugStop {
     stack: [for (final f in (j['stack'] as List? ?? const [])) DebugFrame.fromJson(f as Map<String, dynamic>)],
   );
 }
+
+/// A range of the document; [isDefinition] marks where the symbol is declared.
+class SymbolSpan {
+  const SymbolSpan(this.line, this.column, this.endLine, this.endColumn, {this.isDefinition = false});
+
+  factory SymbolSpan.fromJson(Map<String, dynamic> j) => SymbolSpan(
+    j['line'] as int? ?? 0,
+    j['column'] as int? ?? 0,
+    j['endLine'] as int? ?? 0,
+    j['endColumn'] as int? ?? 0,
+    isDefinition: j['isDefinition'] as bool? ?? false,
+  );
+
+  final int line;
+  final int column;
+  final int endLine;
+  final int endColumn;
+  final bool isDefinition;
+}
+
+/// The symbol at a position (rename, go to definition, find all references, quick info).
+class SymbolInfo {
+  const SymbolInfo({
+    required this.name,
+    required this.kind,
+    required this.display,
+    this.documentation = '',
+    this.canRename = false,
+    this.reason = '',
+    this.origin = '',
+    this.references = const [],
+  });
+
+  factory SymbolInfo.fromJson(Map<String, dynamic> j) => SymbolInfo(
+    name: j['name'] as String? ?? '',
+    kind: j['kind'] as String? ?? '',
+    display: j['display'] as String? ?? '',
+    documentation: j['documentation'] as String? ?? '',
+    canRename: j['canRename'] as bool? ?? false,
+    reason: j['reason'] as String? ?? '',
+    origin: j['origin'] as String? ?? '',
+    references: [
+      for (final r in (j['references'] as List? ?? const [])) SymbolSpan.fromJson(r as Map<String, dynamic>),
+    ],
+  );
+
+  final String name;
+  final String kind;
+  final String display;
+  final String documentation;
+  final bool canRename;
+  final String reason;
+
+  /// The assembly that declares the symbol, when it is not this document.
+  final String origin;
+  final List<SymbolSpan> references;
+
+  SymbolSpan? get definition {
+    for (final r in references) {
+      if (r.isDefinition) return r;
+    }
+    return null;
+  }
+}
+
+/// The new code of a rename or a format, or why it failed.
+class EditResult {
+  const EditResult({required this.success, this.code = '', this.error = '', this.warning = ''});
+
+  factory EditResult.fromJson(Map<String, dynamic> j) => EditResult(
+    success: j['success'] as bool? ?? false,
+    code: j['code'] as String? ?? '',
+    error: j['error'] as String? ?? '',
+    warning: j['warning'] as String? ?? '',
+  );
+
+  final bool success;
+  final String code;
+  final String error;
+  final String warning;
+}

@@ -70,6 +70,47 @@ Dockerfile          웹 배포 이미지 (웹 클라이언트 + 서버 + .NET SD
 
 macOS 에서는 `Ctrl` 대신 `Cmd` 도 쓸 수 있습니다.
 
+**편집기 단축키 (Visual Studio 기준)**: Windows · Linux 에서는 편집기 키가 Visual Studio 와 같습니다.
+`Ctrl+K, Ctrl+C` 같은 두 단계 키는 첫 키를 누르면 편집기 왼쪽 아래에 "두 번째 키를 기다리는 중" 이 표시되고,
+두 번째 키는 `Ctrl` 을 떼고 눌러도 됩니다 (`Ctrl+K, C`).
+
+| 단축키 | 동작 |
+|---|---|
+| `Shift+Alt+↑/↓/←/→`, `Alt`+드래그 | 상자(열) 선택 · 여러 줄에 커서 늘리기 — 그대로 입력 · 삭제 · 붙여넣기하면 모든 줄에 적용 |
+| `Ctrl+Alt+클릭` | 커서 추가 |
+| `Shift+Alt+.` / `Shift+Alt+;` / `Shift+Alt+,` | 다음 일치 항목에 커서 추가 / 모든 일치 항목에 커서 / 마지막 커서 빼기 |
+| `Esc` | 여러 커서 해제 |
+| `Ctrl+R, Ctrl+R` 또는 `F2` | 이름 바꾸기 (모든 참조에 미리 보기 → `Enter` 적용 · `Esc` 취소) |
+| `F12` | 정의로 이동 |
+| `Shift+F12`, `Ctrl+K, Ctrl+R` | 모든 참조 찾기 (아래 패널 `참조` 탭) |
+| `Ctrl+K, Ctrl+I` | 요약 정보 (형식 · 문서 주석) |
+| `Ctrl+K, Ctrl+D`, `Ctrl+E, Ctrl+D` | 문서 서식 (C#, VB) |
+| `Ctrl+K, Ctrl+F`, `Ctrl+E, Ctrl+F` | 선택 영역 서식 |
+| `Ctrl+K, Ctrl+C` / `Ctrl+K, Ctrl+U` | 선택 줄 주석 처리 / 주석 해제 (`Ctrl+E, Ctrl+C` / `Ctrl+E, Ctrl+U` 도 같음) |
+| `Ctrl+/`, `Ctrl+K, Ctrl+/` | 줄 주석 토글 |
+| `Ctrl+D` | 줄(또는 선택 영역) 복제 |
+| `Ctrl+L` / `Ctrl+Shift+L` | 줄 잘라내기 / 줄 삭제 |
+| `Alt+↑` / `Alt+↓` | 줄 위 / 아래로 이동 |
+| `Ctrl+Shift+Enter` / `Ctrl+Alt+Enter` | 아래 / 위에 빈 줄 삽입 (`Ctrl+Enter` 는 실행) |
+| `Ctrl+←/→`, `Ctrl+Shift+←/→` | 단어 단위 이동 / 선택 |
+| `Ctrl+Backspace` / `Ctrl+Delete` | 단어 삭제 |
+| `Ctrl+W` | 단어 선택 |
+| `Shift+Alt+=` / `Shift+Alt+-` | 선택 영역 확장 / 축소 |
+| `Ctrl+]` / `Ctrl+Shift+]` | 짝 괄호로 이동 / 짝 괄호까지 선택 |
+| `Ctrl+U` / `Ctrl+Shift+U` | 소문자로 / 대문자로 |
+| `Ctrl+M, Ctrl+M` | 커서 위치 블록 접기 / 펼치기 |
+| `Ctrl+M, Ctrl+L` / `Ctrl+M, Ctrl+O` / `Ctrl+M, Ctrl+P` | 모두 접기·펼치기 / 정의로 축소 / 모두 펼치기 |
+| `Ctrl+G` | 줄로 이동 |
+| `Ctrl+T` | 모두 이동 (프로젝트 전환) |
+| `F3` / `Shift+F3` / `Ctrl+F3` | 다음 찾기 / 이전 찾기 / 커서 단어 찾기 |
+| `Ctrl+↑` / `Ctrl+↓` | 한 줄 스크롤 |
+| `Ctrl+Z` / `Ctrl+Y` | 실행 취소 / 다시 실행 |
+| `Ctrl+E, Ctrl+W` | 자동 줄 바꿈 |
+| `Ctrl+Shift+F9` | 모든 중단점 삭제 |
+
+이름 바꾸기 · 정의로 이동 · 참조 찾기 · 요약 정보는 서버의 Roslyn(C#, VB) · F# 컴파일러 서비스로 동작하며, 지금 파일 안의 기호만 바꿉니다.
+웹에서는 브라우저가 가로채는 `Ctrl+W` · `Ctrl+T` · `Ctrl+N` 이 동작하지 않을 수 있습니다.
+
 **입력 데이터**: 아래 패널의 `입력` 탭에서 스위치를 켜면 그 내용이 실행할 때 표준 입력으로 전달되고 끝에 EOF 가 보내집니다.
 끄면 실행 중 `콘솔` 탭 아래 입력 줄에서 직접 입력합니다.
 

@@ -8,6 +8,7 @@ class _CodeField extends SingleChildRenderObjectWidget {
   final double horizontalScrollbarHeight;
   final CodeLines codes;
   final CodeLineSelection selection;
+  final List<CodeLineSelection> extraSelections;
   final List<CodeLineSelection>? highlightSelections;
   final TextStyle textStyle;
   final bool hasFocus;
@@ -37,6 +38,7 @@ class _CodeField extends SingleChildRenderObjectWidget {
     required this.horizontalScrollbarHeight,
     required this.codes,
     required this.selection,
+    this.extraSelections = const [],
     required this.highlightSelections,
     required this.textStyle,
     required this.hasFocus,
@@ -70,6 +72,7 @@ class _CodeField extends SingleChildRenderObjectWidget {
     horizontalScrollbarHeight: horizontalScrollbarHeight,
     codes: codes,
     selection: selection,
+    extraSelections: extraSelections,
     highlightSelections: highlightSelections,
     textStyle: textStyle,
     hasFocus: hasFocus,
@@ -101,6 +104,7 @@ class _CodeField extends SingleChildRenderObjectWidget {
       ..horizontalScrollbarHeight = horizontalScrollbarHeight
       ..codes = codes
       ..selection = selection
+      ..extraSelections = extraSelections
       ..highlightSelections = highlightSelections
       ..textStyle = textStyle
       ..hasFocus = hasFocus
@@ -164,6 +168,7 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     required double horizontalScrollbarHeight,
     required CodeLines codes,
     required CodeLineSelection selection,
+    List<CodeLineSelection> extraSelections = const [],
     required List<CodeLineSelection>? highlightSelections,
     required TextStyle textStyle,
     required bool hasFocus,
@@ -209,7 +214,7 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     _backgroundRender = _CodeFieldExtraRender(
       painters: [
         _CodeCursorLinePainter(cursorLineColor, _selection),
-        _CodeFieldSelectionPainter(selectionColor, _selection),
+        _CodeFieldSelectionPainter(selectionColor, _selection)..extra = extraSelections,
         _CodeFieldHighlightPainter(highlightColor, highlightSelections ?? const [])
       ]
     );
@@ -222,7 +227,7 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
           width: cursorWidth,
           height: 0.0,
           visible: _showCursorNotifier.value
-        ),
+        )..extraPositions = [for (final CodeLineSelection s in extraSelections) s.extent],
         _CodeFieldFloatingCursorPainter(
           position: _floatingCursorNotifier.value,
           color: floatingCursorColor,
@@ -299,6 +304,39 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
       _foregroundRender.find<_CodeFieldCursorPainter>().willDraw = _selection.isCollapsed;
     }
     markNeedsLayout();
+  }
+
+  /// DotPad: the other carets of multi-caret editing.
+  set extraSelections(List<CodeLineSelection> value) {
+    _backgroundRender.find<_CodeFieldSelectionPainter>().extra = value;
+    _foregroundRender.find<_CodeFieldCursorPainter>().extraPositions = [
+      for (final CodeLineSelection s in value) s.extent
+    ];
+  }
+
+  /// DotPad: the line and the column under a global position for box selection. The column is counted in
+  /// characters of the editor's (monospaced) font and may lie past the end of the line.
+  CodeLinePosition? columnPositionAt(Offset position) {
+    final Offset local = globalToLocal(position);
+    final CodeLinePosition? result = calculateTextPosition(local);
+    if (result == null) {
+      return null;
+    }
+    final CodeLineRenderParagraph? paragraph =
+        findDisplayParagraphByLineIndex(result.index);
+    if (paragraph == null) {
+      return result;
+    }
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: 'MMMMMMMMMM', style: _textStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final double charWidth = painter.width / 10;
+    painter.dispose();
+    final double x = local.dx - (paragraph.offset.dx - paintOffset.dx);
+    final int column =
+        charWidth <= 0 ? result.offset : max(0, (x / charWidth).round());
+    return CodeLinePosition(index: result.index, offset: max(column, 0));
   }
 
   set highlightSelections(List<CodeLineSelection>? value) {
@@ -1548,10 +1586,20 @@ abstract class _CodeFieldSelectionsPainter extends _CodeFieldExtraPainter {
 class _CodeFieldSelectionPainter extends _CodeFieldSelectionsPainter {
 
   _CodeFieldSelectionPainter(Color color, CodeLineSelection selection) :
+    _primary = selection,
     super(color, [selection]);
 
+  CodeLineSelection _primary;
+  List<CodeLineSelection> _extra = const [];
+
   set selection(CodeLineSelection value) {
-    selections = [value];
+    _primary = value;
+    selections = [value, ..._extra];
+  }
+
+  set extra(List<CodeLineSelection> value) {
+    _extra = value;
+    selections = [_primary, ...value];
   }
 
 }
@@ -1591,6 +1639,16 @@ class _CodeFieldCursorPainter extends _CodeFieldExtraPainter {
       return;
     }
     _position = value;
+    notifyListeners();
+  }
+
+  List<CodeLinePosition> _extraPositions = const [];
+
+  set extraPositions(List<CodeLinePosition> value) {
+    if (listEquals(_extraPositions, value)) {
+      return;
+    }
+    _extraPositions = value;
     notifyListeners();
   }
 
@@ -1641,11 +1699,18 @@ class _CodeFieldCursorPainter extends _CodeFieldExtraPainter {
     if (!_visible || !_willDraw || _color == Colors.transparent || _color.alpha == 0) {
       return;
     }
-    final CodeLineRenderParagraph? paragraph = render.findDisplayParagraphByLineIndex(_position.index);
+    _paintAt(canvas, size, render, _position);
+    for (final CodeLinePosition position in _extraPositions) {
+      _paintAt(canvas, size, render, position);
+    }
+  }
+
+  void _paintAt(Canvas canvas, Size size, _CodeFieldRender render, CodeLinePosition position) {
+    final CodeLineRenderParagraph? paragraph = render.findDisplayParagraphByLineIndex(position.index);
     if (paragraph == null) {
       return;
     }
-    Offset? offset = paragraph.getOffset(_position);
+    Offset? offset = paragraph.getOffset(position);
     if (offset == null) {
       return;
     }

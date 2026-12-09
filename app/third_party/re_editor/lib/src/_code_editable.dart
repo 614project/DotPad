@@ -47,9 +47,11 @@ class _CodeEditable extends StatefulWidget {
   final LayerLink endHandleLayerLink;
   final LayerLink toolbarLayerLink;
   final _SelectionOverlayController selectionOverlayController;
+  final CodeMultiCursorController? multiCursor;
 
   const _CodeEditable({
     required this.editorKey,
+    this.multiCursor,
     this.hint,
     this.indicatorBuilder,
     this.scrollbarBuilder,
@@ -133,6 +135,13 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
 
     widget.focusNode.addListener(_onFocusChanged);
     widget.findController.addListener(_onCodeFindChanged);
+    widget.multiCursor?.addListener(_onMultiCursorChanged);
+  }
+
+  void _onMultiCursorChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -153,6 +162,10 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
     if (oldWidget.findController != widget.findController) {
       oldWidget.findController.removeListener(_onCodeFindChanged);
       widget.findController.addListener(_onCodeFindChanged);
+    }
+    if (oldWidget.multiCursor != widget.multiCursor) {
+      oldWidget.multiCursor?.removeListener(_onMultiCursorChanged);
+      widget.multiCursor?.addListener(_onMultiCursorChanged);
     }
     if (oldWidget.codeTheme != widget.codeTheme) {
       _highlighter.theme = widget.codeTheme;
@@ -183,6 +196,7 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
     _floatingCursorAnimationController.dispose();
     widget.focusNode.removeListener(_onFocusChanged);
     widget.findController.removeListener(_onCodeFindChanged);
+    widget.multiCursor?.removeListener(_onMultiCursorChanged);
     super.dispose();
   }
 
@@ -287,6 +301,7 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
       verticalScrollbarWidth: widget.verticalScrollbarWidth ?? _kScrollbarThickness,
       horizontalScrollbarHeight: widget.horizontalScrollbarHeight ?? _kScrollbarThickness,
       selection: widget.controller.selection,
+      extraSelections: widget.multiCursor?.extraSelections ?? const [],
       highlightSelections: widget.findController.allMatchSelections,
       codes: widget.controller.codeLines,
       textStyle: widget.textStyle,

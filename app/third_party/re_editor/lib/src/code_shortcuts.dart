@@ -380,10 +380,10 @@ const Map<CodeShortcutType, List<ShortcutActivator>> _kDefaultMacCodeShortcutsAc
     SingleActivator(LogicalKeyboardKey.end, shift: true)
   ],
   CodeShortcutType.selectionExtendWordBoundaryForward: [
-    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true, alt: true)
+    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true, alt: true)
   ],
   CodeShortcutType.selectionExtendWordBoundaryBackward: [
-    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true, alt: true)
+    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true, alt: true)
   ],
   CodeShortcutType.wordDeleteForward: [
     SingleActivator(LogicalKeyboardKey.delete, alt: true),
@@ -544,10 +544,10 @@ const Map<CodeShortcutType, List<ShortcutActivator>> _kDefaultCommonCodeShortcut
     SingleActivator(LogicalKeyboardKey.end, shift: true)
   ],
   CodeShortcutType.selectionExtendWordBoundaryForward: [
-    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true, alt: true)
+    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true, alt: true)
   ],
   CodeShortcutType.selectionExtendWordBoundaryBackward: [
-    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true, alt: true)
+    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true, alt: true)
   ],
   CodeShortcutType.wordDeleteForward: [
     SingleActivator(LogicalKeyboardKey.delete, alt: true),

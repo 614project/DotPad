@@ -20,7 +20,7 @@ class BottomPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = DotPadColors.of(context);
     return ListenableBuilder(
-      listenable: session,
+      listenable: Listenable.merge([session, session.language]),
       builder: (context, _) {
         return Container(
           color: c.consoleBackground,
@@ -33,6 +33,7 @@ class BottomPanel extends StatelessWidget {
                   BottomTab.input => InputEditor(key: ValueKey(session), session: session, fontSize: consoleFontSize),
                   BottomTab.problems => ProblemsView(session: session),
                   BottomTab.debug => DebugView(key: ValueKey(session), session: session, fontSize: consoleFontSize),
+                  BottomTab.references => ReferencesView(session: session),
                 },
               ),
             ],
@@ -66,6 +67,8 @@ class _Header extends StatelessWidget {
           _tab(context, BottomTab.input, Icons.input, session.project.useStdin ? '입력 ●' : '입력'),
           _tab(context, BottomTab.problems, Icons.error_outline, problems == 0 ? '문제' : '문제 $problems'),
           _tab(context, BottomTab.debug, Icons.bug_report_outlined, session.stopped != null ? '디버그 ●' : '디버그'),
+          if (session.language.references != null || session.tab == BottomTab.references)
+            _tab(context, BottomTab.references, Icons.link, '참조'),
           const Spacer(),
           _status(context),
           const SizedBox(width: 4),
@@ -477,6 +480,101 @@ class ProblemsView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Find All References (Shift+F12) results; picking one moves the caret there.
+class ReferencesView extends StatelessWidget {
+  const ReferencesView({super.key, required this.session, this.focusEditor = true});
+
+  final ProjectSession session;
+  final bool focusEditor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final list = session.language.references;
+    if (list == null) {
+      return Center(
+        child: Text('기호에서 Shift+F12 를 누르면 참조를 모두 찾습니다', style: TextStyle(color: c.textMuted, fontSize: 13)),
+      );
+    }
+    final refs = list.symbol.references;
+    final code = TextStyle(
+      fontFamily: DotPadFonts.console,
+      fontFamilyFallback: DotPadFonts.consoleFallback,
+      fontSize: 12.5,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+          child: Text(
+            "'${list.symbol.display}' — 참조 ${refs.length}개",
+            style: TextStyle(fontSize: 12.5, color: c.textMuted, fontWeight: FontWeight.w600),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 4),
+            itemCount: refs.length,
+            itemBuilder: (context, i) {
+              final r = refs[i];
+              final line = list.lines[i];
+              final start = r.column.clamp(0, line.length);
+              final end = (r.line == r.endLine ? r.endColumn : line.length).clamp(start, line.length);
+              final trim = line.length - line.trimLeft().length;
+              final from = trim <= start ? trim : 0;
+              return InkWell(
+                onTap: () => session.language.revealReference(r, focus: focusEditor),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  child: Row(
+                    children: [
+                      Icon(
+                        r.isDefinition ? Icons.flag_outlined : Icons.subdirectory_arrow_right,
+                        size: 15,
+                        color: r.isDefinition ? c.accent : c.textFaint,
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 64,
+                        child: Text(
+                          '${r.line + 1}:${r.column + 1}',
+                          style: TextStyle(fontSize: 12, color: c.textFaint),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            style: code.copyWith(color: c.text),
+                            children: [
+                              TextSpan(text: line.substring(from, start)),
+                              TextSpan(
+                                text: line.substring(start, end),
+                                style: TextStyle(
+                                  backgroundColor: c.accent.withValues(alpha: 0.25),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              TextSpan(text: line.substring(end)),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

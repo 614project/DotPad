@@ -86,6 +86,44 @@ class DotPadClient {
     return j['text'] as String? ?? '';
   }
 
+  Future<SymbolInfo?> symbol(Language lang, String version, String code, int line, int column) async {
+    final j = await _post('symbol', {
+      'language': lang.id,
+      'languageVersion': version,
+      'code': code,
+      'line': line,
+      'column': column,
+    });
+    final s = j['symbol'];
+    return s is Map<String, dynamic> ? SymbolInfo.fromJson(s) : null;
+  }
+
+  Future<EditResult> rename(Language lang, String version, String code, int line, int column, String newName) async {
+    final j = await _post('rename', {
+      'language': lang.id,
+      'languageVersion': version,
+      'code': code,
+      'line': line,
+      'column': column,
+      'newName': newName,
+    });
+    return EditResult.fromJson(j);
+  }
+
+  /// Formats the code, or only lines [startLine]..[endLine].
+  Future<EditResult> format(Language lang, String version, String code, {int? startLine, int? endLine}) async {
+    final j = await _post('format', {
+      'language': lang.id,
+      'languageVersion': version,
+      'code': code,
+      'line': 0,
+      'column': 0,
+      'startLine': ?startLine,
+      'endLine': ?endLine,
+    });
+    return EditResult.fromJson(j);
+  }
+
   Future<Uint8List?> consolasFont() async {
     try {
       final res = await _http.get(_api('fonts/consolas'), headers: _headers).timeout(const Duration(seconds: 20));

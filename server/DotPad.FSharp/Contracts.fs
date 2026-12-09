@@ -35,3 +35,38 @@ type CompletionResult =
 type CompileOutput =
     { Success: bool
       Diagnostics: DiagnosticInfo[] }
+
+/// A range of the document (0-based lines and UTF-16 columns). IsDefinition marks where the symbol is declared.
+[<CLIMutable>]
+type SymbolSpan =
+    { Line: int
+      Column: int
+      EndLine: int
+      EndColumn: int
+      IsDefinition: bool }
+
+/// The symbol at a position: what it is, where it is declared and used in the document, and whether it can be
+/// renamed (only symbols declared in the document can).
+[<CLIMutable>]
+type SymbolInfo =
+    { Name: string
+      Kind: string
+      Display: string
+      Documentation: string
+      CanRename: bool
+      Reason: string
+      /// "Assembly.dll" or similar for symbols declared outside the document.
+      Origin: string
+      References: SymbolSpan[] }
+
+/// The result of a rename or a format: the new code, or why it could not be done. Warning is set when the
+/// rename succeeded but the new name causes errors.
+[<CLIMutable>]
+type EditResult =
+    { Success: bool
+      Code: string
+      Error: string
+      Warning: string }
+
+    static member Ok(code: string) = { Success = true; Code = code; Error = ""; Warning = "" }
+    static member Fail(error: string) = { Success = false; Code = ""; Error = error; Warning = "" }

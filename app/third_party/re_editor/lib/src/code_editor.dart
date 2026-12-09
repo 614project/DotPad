@@ -211,6 +211,7 @@ class CodeEditor extends StatefulWidget {
     this.maxLengthSingleLineRendering,
     this.chunkAnalyzer,
     this.commentFormatter,
+    this.multiCursorController,
   }) : assert(indicatorBuilder != null || (indicatorBuilder == null && leadingDivider == null));
 
   /// Similar to [TextField], editor uses [CodeLineEditingController] as the content controller.
@@ -334,6 +335,9 @@ class CodeEditor extends StatefulWidget {
   /// Control how one or more lines of code are commented.
   final CodeCommentFormatter? commentFormatter;
 
+  /// DotPad: multi-caret editing and box selection (Alt+drag, Ctrl+Alt+click). Must wrap [controller].
+  final CodeMultiCursorController? multiCursorController;
+
   @override
   State<StatefulWidget> createState() => _CodeEditorState();
 
@@ -376,6 +380,7 @@ class _CodeEditorState extends State<CodeEditor> {
       autocompleteSymbols: widget.autocompleteSymbols ?? true,
     );
     _inputController.bindEditor(_editorKey);
+    _bindMultiCursor();
 
     _findController = widget.findController ?? CodeFindController(_editingController);
     _findController.addListener(_updateWidget);
@@ -445,6 +450,9 @@ class _CodeEditorState extends State<CodeEditor> {
 
   @override
   void didUpdateWidget(covariant CodeEditor oldWidget) {
+    if (oldWidget.multiCursorController != widget.multiCursorController) {
+      _bindMultiCursor();
+    }
     if (oldWidget.focusNode != widget.focusNode) {
       if (oldWidget.focusNode == null) {
         _focusNode.dispose();
@@ -489,12 +497,22 @@ class _CodeEditorState extends State<CodeEditor> {
     super.didUpdateWidget(oldWidget);
   }
 
+  void _bindMultiCursor() {
+    final CodeMultiCursorController? multi = widget.multiCursorController;
+    _inputController.multiCursor = multi;
+    multi?._bindRender(() =>
+        _editorKey.currentContext?.findRenderObject() as _CodeFieldRender?);
+  }
+
   /// Keys from the soft keyboard (and a hardware keyboard) on phones. Keyboards send arrow keys for their
   /// space-bar cursor drag; without handling them here, the app's default shortcuts turn them into focus
   /// traversal and the cursor never moves.
   KeyEventResult _onMobileKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
+    }
+    if (widget.multiCursorController?.handleKeyEvent(event) ?? false) {
+      return KeyEventResult.handled;
     }
     final HardwareKeyboard keyboard = HardwareKeyboard.instance;
     final bool shift = keyboard.isShiftPressed;
@@ -608,6 +626,7 @@ class _CodeEditorState extends State<CodeEditor> {
     final PreferredSizeWidget? find = widget.findBuilder?.call(context, _findController, readOnly);
     final Widget editable = _CodeEditable(
       editorKey: _editorKey,
+      multiCursor: widget.multiCursorController,
       hint: widget.hint,
       indicatorBuilder: widget.indicatorBuilder,
       scrollbarBuilder: widget.scrollbarBuilder,
@@ -683,6 +702,8 @@ class _CodeEditorState extends State<CodeEditor> {
           child: Focus(
             autofocus: autofocus,
             focusNode: _focusNode,
+            onKeyEvent: (node, event) => widget.multiCursorController?.handleKeyEvent(event) ?? false
+              ? KeyEventResult.handled : KeyEventResult.ignored,
             includeSemantics: false,
             debugLabel: 'CodeEditor',
             child: detector

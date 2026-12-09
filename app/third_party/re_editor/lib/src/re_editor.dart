@@ -42,6 +42,7 @@ part 'code_find.dart';
 part 'code_formatter.dart';
 part 'code_indicator.dart';
 part 'code_line.dart';
+part 'code_multi_cursor.dart';
 part 'code_lines.dart';
 part 'code_paragraph.dart';
 part 'code_shortcuts.dart';

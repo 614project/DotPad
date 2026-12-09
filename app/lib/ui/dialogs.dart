@@ -564,3 +564,49 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     ],
   );
 }
+
+/// Ctrl+G: moves the caret to a line ("줄" or "줄,열").
+Future<void> showGoToLineDialog(BuildContext context, ProjectSession session) async {
+  final ctrl = session.controller;
+  final count = ctrl.lineCount;
+  final input = TextEditingController(text: '${ctrl.selection.extentIndex + 1}')
+    ..selection = TextSelection(baseOffset: 0, extentOffset: '${ctrl.selection.extentIndex + 1}'.length);
+  String? error;
+  final target = await showDialog<(int, int)>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        void submit() {
+          final parts = input.text.split(RegExp(r'[,:\s]+')).where((p) => p.isNotEmpty).toList();
+          final line = parts.isEmpty ? null : int.tryParse(parts[0]);
+          final column = parts.length > 1 ? int.tryParse(parts[1]) : 1;
+          if (line == null || line < 1 || line > count || column == null || column < 1) {
+            setState(() => error = '1 ~ $count 사이의 줄 번호를 입력하세요.');
+            return;
+          }
+          Navigator.of(context).pop((line - 1, column - 1));
+        }
+
+        return AlertDialog(
+          title: const Text('줄로 이동'),
+          content: SizedBox(
+            width: 320,
+            child: TextField(
+              controller: input,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: '줄 번호 (1 - $count)', errorText: error, hintText: '줄 또는 줄,열'),
+              onSubmitted: (_) => submit(),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
+            FilledButton(onPressed: submit, child: const Text('이동')),
+          ],
+        );
+      },
+    ),
+  );
+  input.dispose();
+  if (target != null) session.reveal(target.$1, target.$2);
+}

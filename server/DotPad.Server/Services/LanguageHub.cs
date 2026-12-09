@@ -70,6 +70,29 @@ public sealed class LanguageHub
             var l => Roslyn(l).DescribeAsync(code, version, line, column, label, ct),
         };
 
+    /// <summary>The symbol at a position, with its uses in the document (rename, go to definition, references).</summary>
+    public async Task<SymbolInfo?> SymbolAsync(string language, string code, string? version, int line, int column, CancellationToken ct) =>
+        Normalize(language) switch
+        {
+            "fsharp" => await _fsharp.Value.SymbolAsync(code, version ?? "latest", line, column, ct),
+            var l => await Roslyn(l).SymbolAsync(code, version, line, column, ct),
+        };
+
+    public Task<EditResult> RenameAsync(string language, string code, string? version, int line, int column, string newName, CancellationToken ct) =>
+        Normalize(language) switch
+        {
+            "fsharp" => _fsharp.Value.RenameAsync(code, version ?? "latest", line, column, newName, ct),
+            var l => Roslyn(l).RenameAsync(code, version, line, column, newName, ct),
+        };
+
+    /// <summary>Formats the document, or the lines <paramref name="startLine"/>..<paramref name="endLine"/> (C# and VB).</summary>
+    public Task<EditResult> FormatAsync(string language, string code, string? version, int? startLine, int? endLine, CancellationToken ct) =>
+        Normalize(language) switch
+        {
+            "fsharp" => Task.FromResult(EditResult.Fail("F# 코드 서식은 지원하지 않습니다.")),
+            var l => Roslyn(l).FormatAsync(code, version, startLine, endLine, ct),
+        };
+
     /// <summary>Compiles to an assembly; <paramref name="release"/> optimizes and leaves DEBUG undefined.</summary>
     public Task<CompileOutput> CompileAsync(string language, string code, string? version, string outputPath, bool release, CancellationToken ct) =>
         Normalize(language) switch

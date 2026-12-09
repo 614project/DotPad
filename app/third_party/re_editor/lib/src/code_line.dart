@@ -359,6 +359,11 @@ abstract class CodeLineEditingController extends ValueNotifier<CodeLineEditingVa
   /// Scroll the editor to make sure the cursor is visible at center.
   void makeCursorCenterIfInvisible();
 
+  /// The global position of [position] (its top, or with [bottom] its bottom), or null when the editor is not
+  /// laid out or the position is not on screen. (DotPad)
+  Offset? positionScreenOffset(CodeLinePosition position,
+      {bool bottom = false});
+
   /// Scroll the editor to make sure the cursor is visible.
   void makeCursorVisible();
 

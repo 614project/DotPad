@@ -31,6 +31,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
   DateTime? _pointerTapTimestamp;
   Offset? _pointerTapPosition;
   bool _tapStartedFocused = false;
+  bool _boxDragging = false;
   bool? _handleByNextEvent;
   bool _longPressOnSelection = false;
   CodeLineSelection? _anchorSelection;
@@ -148,6 +149,11 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           },
           onPointerUp: (event) {
             _tapping = false;
+            if (_boxDragging) {
+              _boxDragging = false;
+              _handleByNextEvent = false;
+              return;
+            }
             _onDesktopTapUp(event.position);
           },
           onPointerCancel: (event) {
@@ -220,6 +226,29 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
 
   void _onDesktopTapDown(Offset position) {
     if (widget.controller.isComposing) {
+      return;
+    }
+    // DotPad: Alt+drag (or Shift+Alt+drag) makes a box selection, Ctrl+Alt+click adds a caret.
+    final CodeMultiCursorController? multi = widget.inputController.multiCursor;
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (multi != null &&
+        keyboard.isAltPressed &&
+        render.isValidPointer2(position)) {
+      _handleByNextEvent = false;
+      _pointerTapTimestamp = null;
+      if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+        final CodeLineSelection? selection =
+            render.setPositionAt(position: position);
+        if (selection != null) {
+          multi.addCaret(selection.extent);
+        }
+        return;
+      }
+      final CodeLinePosition? at = multi.columnAt(position);
+      if (at != null) {
+        multi.boxStart(at);
+        _boxDragging = true;
+      }
       return;
     }
     final DateTime now = DateTime.now();
@@ -315,6 +344,14 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
   }
 
   void _extendSelection(Offset offset, _SelectionChangedCause cause) {
+    if (_boxDragging) {
+      final CodeMultiCursorController? multi = widget.inputController.multiCursor;
+      final CodeLinePosition? at = multi?.columnAt(offset);
+      if (multi != null && at != null) {
+        multi.boxUpdate(at);
+      }
+      return;
+    }
     if (cause == _SelectionChangedCause.tapDown || cause == _SelectionChangedCause.tapUp) {
       if (expandChunkIfNeeded(render.chunkIndicatorHitIndex(offset))) {
         return;

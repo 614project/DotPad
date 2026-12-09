@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:re_editor/re_editor.dart';
 
 import '../core/language.dart';
+import '../core/protocol.dart';
 import '../services/completion.dart';
+import '../services/language_commands.dart';
 import '../services/workspace.dart';
 import 'common.dart';
 import 'find_bar.dart';
@@ -14,11 +17,14 @@ import 'selection_toolbar.dart';
 import 'theme.dart';
 
 class EditorPane extends StatelessWidget {
-  const EditorPane({super.key, required this.session, required this.fontSize, required this.wordWrap});
+  const EditorPane({super.key, required this.session, required this.fontSize, required this.wordWrap, this.keymapHint});
 
   final ProjectSession session;
   final double fontSize;
   final bool wordWrap;
+
+  /// The keymap's chord message ("(Ctrl+K)을(를) 눌렀습니다...").
+  final ValueListenable<String?>? keymapHint;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +37,7 @@ class EditorPane extends StatelessWidget {
       height: 1.5,
       color: c.text,
     );
-    return CodeAutocomplete(
+    final editor = CodeAutocomplete(
       promptsBuilder: session.completion,
       refreshListenable: session.completion.refresh,
       viewBuilder: (context, notifier, onSelected) => CompletionPopup(
@@ -44,6 +50,8 @@ class EditorPane extends StatelessWidget {
       child: CodeEditor(
         key: ValueKey(session),
         controller: session.controller,
+        multiCursorController: session.multiCursor,
+        findController: session.find,
         scrollController: session.scroll,
         focusNode: session.focusNode,
         autofocus: true,
@@ -103,6 +111,286 @@ class EditorPane extends StatelessWidget {
         },
       ),
     );
+    return Stack(
+      children: [
+        Positioned.fill(child: editor),
+        Positioned(
+          top: 8,
+          right: 18,
+          child: ListenableBuilder(
+            listenable: session.language,
+            builder: (context, _) {
+              final r = session.language.rename;
+              return r == null ? const SizedBox.shrink() : RenameBox(key: ObjectKey(r), session: session, state: r);
+            },
+          ),
+        ),
+        Positioned.fill(child: _QuickInfoLayer(session: session)),
+        Positioned(
+          left: 12,
+          bottom: 10,
+          right: 12,
+          child: IgnorePointer(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([session.language.message, ?keymapHint]),
+              builder: (context, _) {
+                final text = keymapHint?.value ?? session.language.message.value;
+                if (text == null) return const SizedBox.shrink();
+                return Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: c.surfaceHigh,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: c.border),
+                      boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 10, offset: Offset(0, 3))],
+                    ),
+                    child: Text(text, style: TextStyle(fontSize: 12.5, color: c.text)),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Inline rename (Ctrl+R, Ctrl+R): the new name, previewed at every reference as it is typed.
+class RenameBox extends StatefulWidget {
+  const RenameBox({super.key, required this.session, required this.state});
+
+  final ProjectSession session;
+  final RenameState state;
+
+  @override
+  State<RenameBox> createState() => _RenameBoxState();
+}
+
+class _RenameBoxState extends State<RenameBox> {
+  late final TextEditingController _name = TextEditingController(text: widget.state.symbol.name)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.state.symbol.name.length);
+  final FocusNode _focus = FocusNode(debugLabel: 'rename');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final lang = widget.session.language;
+    final r = widget.state;
+    return Material(
+      color: c.surfaceHigh,
+      elevation: 8,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 300,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: c.accent.withValues(alpha: 0.6)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "이름 바꾸기: '${r.symbol.name}'  ·  ${r.spans.length}곳",
+              style: TextStyle(fontSize: 12, color: c.textMuted, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 8),
+            Focus(
+              onKeyEvent: (node, e) {
+                if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+                  lang.cancelRename();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: TextField(
+                controller: _name,
+                focusNode: _focus,
+                enabled: !r.busy,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: TextStyle(fontFamily: DotPadFonts.ui, fontFamilyFallback: DotPadFonts.uiFallback, fontSize: 14),
+                decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                onChanged: lang.updateRename,
+                onSubmitted: (_) => lang.commitRename(),
+                onTapOutside: (_) {},
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    r.busy ? '적용 중…' : 'Enter 적용 · Esc 취소',
+                    style: TextStyle(fontSize: 11.5, color: c.textFaint),
+                  ),
+                ),
+                TextButton(onPressed: r.busy ? null : lang.cancelRename, child: const Text('취소')),
+                const SizedBox(width: 4),
+                FilledButton(onPressed: r.busy ? null : lang.commitRename, child: const Text('적용')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows [QuickInfoCard] under the caret.
+class _QuickInfoLayer extends StatefulWidget {
+  const _QuickInfoLayer({required this.session});
+
+  final ProjectSession session;
+
+  @override
+  State<_QuickInfoLayer> createState() => _QuickInfoLayerState();
+}
+
+class _QuickInfoLayerState extends State<_QuickInfoLayer> {
+  Offset _at = const Offset(60, 8);
+
+  ValueNotifier<SymbolInfo?> get _info => widget.session.language.quickInfo;
+
+  @override
+  void initState() {
+    super.initState();
+    _info.addListener(_place);
+  }
+
+  @override
+  void didUpdateWidget(_QuickInfoLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.language.quickInfo.removeListener(_place);
+      _info.addListener(_place);
+    }
+  }
+
+  @override
+  void dispose() {
+    _info.removeListener(_place);
+    super.dispose();
+  }
+
+  void _place() {
+    final box = context.findRenderObject() as RenderBox?;
+    final ctrl = widget.session.controller;
+    final global = ctrl.positionScreenOffset(ctrl.selection.extent, bottom: true);
+    var at = const Offset(60, 8);
+    if (box != null && box.hasSize && global != null) {
+      final local = box.globalToLocal(global);
+      final maxLeft = math.max(8.0, box.size.width - 360);
+      final top = local.dy + 4 > box.size.height - 140 ? math.max(8.0, local.dy - 150) : local.dy + 4;
+      at = Offset(local.dx.clamp(8.0, maxLeft), top);
+    }
+    setState(() => _at = at);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _info.value;
+    return Stack(
+      children: [
+        if (info != null)
+          Positioned(
+            left: _at.dx,
+            top: _at.dy,
+            right: 12,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: QuickInfoCard(info: info, onClose: widget.session.language.hideQuickInfo),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Quick info (Ctrl+K, Ctrl+I): the symbol's signature and summary.
+class QuickInfoCard extends StatelessWidget {
+  const QuickInfoCard({super.key, required this.info, required this.onClose});
+
+  final SymbolInfo info;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    return Material(
+      color: c.surfaceHigh,
+      elevation: 8,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 260),
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: c.border),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      info.display,
+                      style: TextStyle(
+                        fontFamily: DotPadFonts.ui,
+                        fontFamilyFallback: DotPadFonts.uiFallback,
+                        fontSize: 13,
+                        color: c.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (info.documentation.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(info.documentation, style: TextStyle(fontSize: 12.5, color: c.textMuted, height: 1.4)),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      [
+                        info.kind,
+                        if (info.origin.isNotEmpty) info.origin,
+                        '참조 ${info.references.length}개',
+                      ].join('  ·  '),
+                      style: TextStyle(fontSize: 11.5, color: c.textFaint),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            ToolButton(icon: Icons.close, tooltip: '닫기 (Esc)', onPressed: onClose),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -119,15 +407,58 @@ extension on EditorPane {
   }
 }
 
-/// The editor's default key bindings, minus Ctrl/Cmd+Enter which DotPad uses for "run".
+/// The editor's key bindings. Windows and Linux follow Visual Studio (Ctrl+←/→ by word, Home/End, Ctrl+Y redo,
+/// Ctrl+H replace); the line, comment, case and folding commands and the chords are in [buildEditorKeymap].
+/// Ctrl/Cmd+Enter is left out of "new line": DotPad uses it for "run".
 class DotPadShortcuts extends CodeShortcutsActivatorsBuilder {
-  const DotPadShortcuts();
+  const DotPadShortcuts({this.platform});
+
+  /// For tests; null means the current platform.
+  final TargetPlatform? platform;
 
   static const _default = DefaultCodeShortcutsActivatorsBuilder();
 
+  static const _visualStudio = <CodeShortcutType, List<ShortcutActivator>>{
+    CodeShortcutType.redo: [
+      SingleActivator(LogicalKeyboardKey.keyY, control: true),
+      SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true),
+    ],
+    CodeShortcutType.cursorMoveLineStart: [SingleActivator(LogicalKeyboardKey.home)],
+    CodeShortcutType.cursorMoveLineEnd: [SingleActivator(LogicalKeyboardKey.end)],
+    CodeShortcutType.cursorMovePageStart: [SingleActivator(LogicalKeyboardKey.home, control: true)],
+    CodeShortcutType.cursorMovePageEnd: [SingleActivator(LogicalKeyboardKey.end, control: true)],
+    CodeShortcutType.cursorMoveWordBoundaryBackward: [SingleActivator(LogicalKeyboardKey.arrowLeft, control: true)],
+    CodeShortcutType.cursorMoveWordBoundaryForward: [SingleActivator(LogicalKeyboardKey.arrowRight, control: true)],
+    CodeShortcutType.selectionExtendWordBoundaryBackward: [
+      SingleActivator(LogicalKeyboardKey.arrowLeft, control: true, shift: true),
+    ],
+    CodeShortcutType.selectionExtendWordBoundaryForward: [
+      SingleActivator(LogicalKeyboardKey.arrowRight, control: true, shift: true),
+    ],
+    CodeShortcutType.wordDeleteBackward: [
+      SingleActivator(LogicalKeyboardKey.backspace, control: true),
+      SingleActivator(LogicalKeyboardKey.backspace, control: true, shift: true),
+    ],
+    CodeShortcutType.wordDeleteForward: [
+      SingleActivator(LogicalKeyboardKey.delete, control: true),
+      SingleActivator(LogicalKeyboardKey.delete, control: true, shift: true),
+    ],
+    // Ctrl+L / Ctrl+Shift+L / Ctrl+D / Ctrl+T / Ctrl+/ are keymap commands (cut line, delete line, duplicate,
+    // go to all, toggle comment).
+    CodeShortcutType.lineSelect: [],
+    CodeShortcutType.lineDelete: [],
+    CodeShortcutType.lineDeleteForward: [],
+    CodeShortcutType.lineDeleteBackward: [],
+    CodeShortcutType.transposeCharacters: [],
+    CodeShortcutType.singleLineComment: [],
+    CodeShortcutType.multiLineComment: [],
+    CodeShortcutType.replace: [SingleActivator(LogicalKeyboardKey.keyH, control: true)],
+  };
+
   @override
   List<ShortcutActivator>? build(CodeShortcutType type) {
-    final list = _default.build(type);
+    final mac = (platform ?? defaultTargetPlatform) == TargetPlatform.macOS;
+    final list = (mac ? null : _visualStudio[type]) ?? _default.build(type);
     if (type != CodeShortcutType.newLine || list == null) return list;
     return [
       for (final a in list)
