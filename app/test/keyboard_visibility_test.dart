@@ -15,7 +15,10 @@ void main() {
     );
     for (final inset in [0.0, 40.0, 120.0, 260.0, 300.0, 200.0, 50.0, 0.0]) {
       await tester.pumpWidget(
-        MediaQuery(data: MediaQueryData(viewInsets: EdgeInsets.only(bottom: inset)), child: builder),
+        MediaQuery(
+          data: MediaQueryData(viewInsets: EdgeInsets.only(bottom: inset)),
+          child: builder,
+        ),
       );
     }
     expect(seen, [false, true, false]);
