@@ -5,6 +5,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:material_ui/material_ui.dart';
 
 import 'platform/platform.dart' as platform;
+import 'platform/window_chrome.dart';
 import 'services/connection.dart';
 import 'services/settings.dart';
 import 'services/workspace.dart';
@@ -14,6 +15,10 @@ import 'ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await AppSettings.load();
+  void applyChrome() =>
+      WindowChrome.instance.apply(extendIntoTitleBar: settings.extendTitleBar, fullScreen: settings.fullScreen);
+  applyChrome();
+  settings.addListener(applyChrome);
 
   // Start the embedded compiler before anything else: it boots while the UI builds.
   final connection = ServerConnection(settings)..prestart();

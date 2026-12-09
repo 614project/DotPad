@@ -96,18 +96,25 @@ class ProjectSession extends ChangeNotifier {
   int get warningCount => diagnostics.where((d) => d.severity == Severity.warning).length;
   bool get isBusy => phase != RunPhase.idle;
 
+  /// Fires on every caret move and edit (the status bar). The session itself notifies only when its state
+  /// changes, so that the panels and toolbars that listen to it do not rebuild on every keystroke.
+  Listenable get editorChanges => _editorChanges;
+  final _Signal _editorChanges = _Signal();
+
   void _onChanged() {
     final text = controller.text;
     if (text == _lastText) {
-      notifyListeners(); // caret moved: status bar
+      _editorChanges.fire(); // caret moved
       return;
     }
+    var breakpointsMoved = false;
     if (project.breakpoints.isNotEmpty) {
       final moved = shiftBreakpoints(project.breakpoints, _lastText, text);
       if (!_sameSet(moved, project.breakpoints)) {
         project.breakpoints = moved;
         workspace.store.saveMeta(project);
         if (debugging) _run?.setBreakpoints(moved);
+        breakpointsMoved = true;
       }
     }
     _lastText = text;
@@ -117,7 +124,8 @@ class ProjectSession extends ChangeNotifier {
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 500), save);
     scheduleDiagnostics();
-    notifyListeners();
+    _editorChanges.fire();
+    if (breakpointsMoved) notifyListeners();
   }
 
   static bool _sameSet(Set<int> a, Set<int> b) => a.length == b.length && a.containsAll(b);
@@ -560,6 +568,7 @@ class ProjectSession extends ChangeNotifier {
     multiCursor.dispose();
     language.dispose();
     find.dispose();
+    _editorChanges.dispose();
     controller.dispose();
     scroll.dispose();
     focusNode.dispose();
@@ -745,4 +754,8 @@ class Workspace extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
 }

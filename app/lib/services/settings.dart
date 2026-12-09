@@ -46,6 +46,18 @@ class AppSettings extends ChangeNotifier {
   bool get autoCompletion => _prefs.getBool('autoCompletion') ?? true;
   set autoCompletion(bool v) => _set('autoCompletion', v);
 
+  /// Enter also accepts the selected completion (Tab always does). Off by default: Enter starts a new line.
+  bool get enterAcceptsCompletion => _prefs.getBool('enterAcceptsCompletion') ?? false;
+  set enterAcceptsCompletion(bool v) => _set('enterAcceptsCompletion', v);
+
+  /// Desktop: the app draws into the title bar (Linux: from the next start).
+  bool get extendTitleBar => _prefs.getBool('extendTitleBar') ?? true;
+  set extendTitleBar(bool v) => _set('extendTitleBar', v);
+
+  /// Android: the status bar is hidden and the app uses the whole screen.
+  bool get fullScreen => _prefs.getBool('fullScreen') ?? true;
+  set fullScreen(bool v) => _set('fullScreen', v);
+
   bool get liveDiagnostics => _prefs.getBool('liveDiagnostics') ?? true;
   set liveDiagnostics(bool v) => _set('liveDiagnostics', v);
 

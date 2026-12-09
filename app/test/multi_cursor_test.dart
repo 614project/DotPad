@@ -224,4 +224,39 @@ void main() {
     await _type(tester, e, '-');
     expect(e.controller.text, '-aXaa\nbX\ncX-cc');
   }, variant: _desktop);
+
+  testWidgets('Ctrl+Shift+drag selects whole words', (tester) async {
+    final e = await _pump(tester, 'alpha beta gamma\ndelta epsilon');
+    final editor = tester.getTopLeft(find.byType(CodeEditor));
+    const lineHeight = 16 * 1.4;
+    final charWidth =
+        (TextPainter(
+          text: const TextSpan(text: 'MMMMMMMMMM', style: TextStyle(fontSize: 16)),
+          textDirection: TextDirection.ltr,
+        )..layout()).width /
+        10;
+    Offset at(int row, int column) => editor + Offset(5 + charWidth * column, 5 + lineHeight * row + lineHeight / 2);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final gesture = await tester.startGesture(at(0, 7), kind: PointerDeviceKind.mouse); // in "beta"
+    await tester.pump();
+    expect(e.controller.selectedText, 'beta');
+    await gesture.moveTo(at(0, 10));
+    await tester.pump();
+    await gesture.moveTo(at(0, 12)); // in "gamma"
+    await tester.pump();
+    expect(e.controller.selectedText, 'beta gamma');
+    await gesture.moveTo(at(1, 2)); // in "delta" on the next line
+    await tester.pump();
+    expect(e.controller.selectedText, 'beta gamma\ndelta');
+    await gesture.moveTo(at(0, 2)); // back before the anchor word: "alpha beta"
+    await tester.pump();
+    expect(e.controller.selectedText, 'alpha beta');
+    await gesture.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(e.controller.selectedText, 'alpha beta');
+  }, variant: _desktop);
 }

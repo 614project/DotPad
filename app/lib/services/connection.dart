@@ -38,7 +38,8 @@ class ServerConnection extends ChangeNotifier {
   /// Starts the embedded server as early as possible (called before the first frame).
   void prestart() {
     if (settings.serverMode == ServerMode.auto && platform.canHostLocalServer) {
-      _localStart ??= platform.startLocalServer(_log);
+      // connect() reports a failure; until it listens, the error must not count as unhandled.
+      (_localStart ??= platform.startLocalServer(_log)).ignore();
     }
   }
 

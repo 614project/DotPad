@@ -17,11 +17,22 @@ Future<ProjectStore> createProjectStore(SharedPreferences prefs) async {
   if (override != null && override.isNotEmpty) {
     dir = Directory(override);
   } else {
-    final docs = await getApplicationDocumentsDirectory();
-    dir = Directory(p.join(docs.path, 'DotPad'));
+    dir = Directory(p.join(await _documentsPath(), 'DotPad'));
   }
   await dir.create(recursive: true);
   return FileProjectStore(dir);
+}
+
+/// The documents folder, or a fallback when the system has none (a Linux desktop without XDG user folders):
+/// the app must start either way.
+Future<String> _documentsPath() async {
+  try {
+    return (await getApplicationDocumentsDirectory()).path;
+  } catch (_) {
+    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    if (home != null && home.isNotEmpty) return p.join(home, 'Documents');
+    return (await getApplicationSupportDirectory()).path;
+  }
 }
 
 /// Each project is `<name>.<ext>` in [dir]; per-project settings live in `.dotpad.json`.
@@ -43,24 +54,30 @@ class FileProjectStore implements ProjectStore {
     } catch (_) {
       _meta = {};
     }
-    final projects = <Project>[];
-    await for (final e in dir.list()) {
-      if (e is! File) continue;
-      final lang = Language.fromExtension(p.extension(e.path));
-      if (lang == null) continue;
+    // Read the files in parallel: with many projects this is most of the start-up time.
+    Future<Project?> read(File e, Language lang) async {
       try {
+        final (code, modified) = await (e.readAsString(), e.lastModified()).wait;
         final project = Project(
           name: p.basenameWithoutExtension(e.path),
           language: lang,
-          code: await e.readAsString(),
-          modified: await e.lastModified(),
+          code: code,
+          modified: modified,
         );
         project.applyMeta(_meta[project.fileName] as Map<String, dynamic>?);
-        projects.add(project);
+        return project;
       } catch (_) {
-        // Not UTF-8 or unreadable: skip.
+        return null; // not UTF-8 or unreadable: skip
       }
     }
+
+    final reads = <Future<Project?>>[];
+    await for (final e in dir.list()) {
+      if (e is! File) continue;
+      final lang = Language.fromExtension(p.extension(e.path));
+      if (lang != null) reads.add(read(e, lang));
+    }
+    final projects = [for (final project in await Future.wait(reads)) ?project];
     return projects;
   }
 

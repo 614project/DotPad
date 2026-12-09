@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/language.dart';
 import '../core/project.dart';
 import '../platform/platform.dart' as platform;
+import '../platform/window_chrome.dart';
 import '../services/connection.dart';
 import '../services/settings.dart';
 import '../services/workspace.dart';
@@ -480,8 +482,25 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                 const SizedBox(height: 6),
                 _slider(context, '편집기 글꼴 크기', s.editorFontSize, (v) => s.editorFontSize = v),
                 _slider(context, '콘솔 글꼴 크기', s.consoleFontSize, (v) => s.consoleFontSize = v),
+                if (WindowChrome.isDesktop)
+                  _switch(
+                    context,
+                    defaultTargetPlatform == TargetPlatform.linux
+                        ? '제목 표시줄까지 앱 화면 넓히기 (다시 시작하면 적용)'
+                        : '제목 표시줄까지 앱 화면 넓히기',
+                    s.extendTitleBar,
+                    (v) => s.extendTitleBar = v,
+                  ),
+                if (WindowChrome.isAndroid)
+                  _switch(context, '전체 화면 (상태 표시줄 숨기기)', s.fullScreen, (v) => s.fullScreen = v),
                 _section(context, '편집기'),
                 _switch(context, '자동 완성', s.autoCompletion, (v) => s.autoCompletion = v),
+                _switch(
+                  context,
+                  'Enter 로도 자동 완성 선택 (끄면 Tab 으로만)',
+                  s.enterAcceptsCompletion,
+                  (v) => s.enterAcceptsCompletion = v,
+                ),
                 _switch(context, '입력하는 동안 문법 검사', s.liveDiagnostics, (v) => s.liveDiagnostics = v),
                 _switch(context, '자동 줄 바꿈', s.wordWrap, (v) => s.wordWrap = v),
                 Row(

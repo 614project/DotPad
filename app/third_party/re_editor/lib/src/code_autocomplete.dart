@@ -301,11 +301,15 @@ class CodeAutocomplete extends StatelessWidget {
     required this.promptsBuilder,
     required this.child,
     this.refreshListenable,
+    this.acceptWithEnter = true,
   });
 
   final CodeAutocompleteWidgetBuilder viewBuilder;
   final CodeAutocompletePromptsBuilder promptsBuilder;
   final Widget child;
+
+  /// DotPad: whether Enter accepts the selected prompt (Tab always does). When false Enter starts a new line.
+  final bool acceptWithEnter;
 
   /// DotPad: when this notifies, the prompts are rebuilt for the latest caret position
   /// (used when prompts arrive asynchronously).
@@ -317,6 +321,7 @@ class CodeAutocomplete extends StatelessWidget {
       viewBuilder: viewBuilder,
       promptsBuilder: promptsBuilder,
       refreshListenable: refreshListenable,
+      acceptWithEnter: acceptWithEnter,
       child: child
     );
   }

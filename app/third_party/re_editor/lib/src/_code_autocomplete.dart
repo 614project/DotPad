@@ -118,8 +118,10 @@ class _CodeAutocomplete extends StatefulWidget {
     required this.promptsBuilder,
     required this.child,
     this.refreshListenable,
+    this.acceptWithEnter = true,
   });
 
+  final bool acceptWithEnter;
   final CodeAutocompleteWidgetBuilder viewBuilder;
   final CodeAutocompletePromptsBuilder promptsBuilder;
   final Widget child;
@@ -223,7 +225,8 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
     return Actions(
       actions: {
         CodeShortcutCursorMoveIntent: _navigateAction,
-        CodeShortcutNewLineIntent: _selectAction,
+        if (widget.acceptWithEnter)
+          CodeShortcutNewLineIntent: _selectAction,
         CodeShortcutIndentIntent: _tabAction,
       },
       child: widget.child

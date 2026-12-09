@@ -17,11 +17,21 @@ import 'selection_toolbar.dart';
 import 'theme.dart';
 
 class EditorPane extends StatelessWidget {
-  const EditorPane({super.key, required this.session, required this.fontSize, required this.wordWrap, this.keymapHint});
+  const EditorPane({
+    super.key,
+    required this.session,
+    required this.fontSize,
+    required this.wordWrap,
+    this.enterAcceptsCompletion = false,
+    this.keymapHint,
+  });
 
   final ProjectSession session;
   final double fontSize;
   final bool wordWrap;
+
+  /// Enter accepts the selected completion too (Tab always does).
+  final bool enterAcceptsCompletion;
 
   /// The keymap's chord message ("(Ctrl+K)을(를) 눌렀습니다...").
   final ValueListenable<String?>? keymapHint;
@@ -40,6 +50,7 @@ class EditorPane extends StatelessWidget {
     final editor = CodeAutocomplete(
       promptsBuilder: session.completion,
       refreshListenable: session.completion.refresh,
+      acceptWithEnter: enterAcceptsCompletion,
       viewBuilder: (context, notifier, onSelected) => CompletionPopup(
         notifier: notifier,
         onSelected: onSelected,
@@ -105,7 +116,7 @@ class EditorPane extends StatelessWidget {
           CodeShortcutIndentIntent: CallbackAction<CodeShortcutIndentIntent>(
             onInvoke: (_) {
               if (!session.completion.snippets.next(session.controller)) session.controller.applyIndent();
-              return null;
+              return true;
             },
           ),
         },
@@ -792,7 +803,11 @@ class MobileKeyBar extends StatelessWidget {
                 if (ctrl.isComposing) ctrl.clearComposing();
                 switch (k) {
                   case '⇥':
-                    if (!session.completion.snippets.next(ctrl)) ctrl.applyIndent();
+                    // As the Tab key: accepts the completion shown, else the next snippet field, else indents.
+                    final focus = session.focusNode.context;
+                    if (focus == null || Actions.maybeInvoke(focus, const CodeShortcutIndentIntent()) == null) {
+                      if (!session.completion.snippets.next(ctrl)) ctrl.applyIndent();
+                    }
                   case '←':
                     ctrl.moveCursor(AxisDirection.left);
                   case '→':

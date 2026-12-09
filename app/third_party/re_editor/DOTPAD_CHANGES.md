@@ -29,3 +29,8 @@ DotPad needs completion prompts that arrive asynchronously from the language ser
   (line, column) past the line end for box selection.
 - `extendSelectionToWordBoundaryForward` / `Backward` were swapped (forward moved left); fixed, and the
   default Alt+Shift+arrow bindings swapped back to match.
+- Ctrl+Shift+drag, and dragging after a double click, select whole words (`_wordDragging`, `_snapToWord` in
+  `_code_selection.dart`).
+- `CodeAutocomplete.acceptWithEnter`: with false only Tab accepts a prompt and Enter starts a new line.
+- `CodeLineEditingController.positionScreenOffset` gives the global position of a text position (DotPad places
+  its quick info card under the caret).

@@ -32,6 +32,8 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
   Offset? _pointerTapPosition;
   bool _tapStartedFocused = false;
   bool _boxDragging = false;
+  // DotPad: Ctrl+Shift+drag and drag after a double click select whole words.
+  bool _wordDragging = false;
   bool? _handleByNextEvent;
   bool _longPressOnSelection = false;
   CodeLineSelection? _anchorSelection;
@@ -149,6 +151,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           },
           onPointerUp: (event) {
             _tapping = false;
+            _wordDragging = false;
             if (_boxDragging) {
               _boxDragging = false;
               _handleByNextEvent = false;
@@ -251,6 +254,21 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
       }
       return;
     }
+    // DotPad: Ctrl+Shift+press selects the word under the pointer, and dragging on selects word by word.
+    if ((keyboard.isControlPressed || keyboard.isMetaPressed) && _isShiftPressed && render.isValidPointer2(position)) {
+      _pointerTapTimestamp = null;
+      _handleByNextEvent = false;
+      final CodeLineRange? range = render.selectWord(position: position);
+      final CodeLineSelection? selection = range != null
+        ? CodeLineSelection.fromRange(range: range)
+        : render.setPositionAt(position: position);
+      if (selection != null) {
+        widget.controller.selection = selection;
+        _anchorSelection = selection;
+        _wordDragging = true;
+      }
+      return;
+    }
     final DateTime now = DateTime.now();
     if (_pointerTapTimestamp != null && (now.millisecondsSinceEpoch - _pointerTapTimestamp!.millisecondsSinceEpoch) <
       kDoubleTapTimeout.inMilliseconds && _pointerTapPosition != null && _pointerTapPosition!.isSamePosition(position)) {
@@ -306,6 +324,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
     widget.controller.selection = selection;
     widget.controller.makeCursorVisible();
     _anchorSelection = selection;
+    _wordDragging = !_isMobile;
   }
 
   void _onDrag(DragUpdateDetails details) {
@@ -357,7 +376,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
         return;
       }
     }
-    final CodeLineSelection? selection = render.extendPositionTo(
+    CodeLineSelection? selection = render.extendPositionTo(
       oldSelection: widget.controller.selection,
       position: offset,
       anchor: _isMobile ? null : _anchorSelection,
@@ -365,6 +384,10 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
     );
     if (selection == null) {
       return;
+    }
+    if (_wordDragging && !selection.isCollapsed) {
+      final CodeLinePosition extent = _snapToWord(selection.extent, forward: selection.extent.isAfter(selection.base));
+      selection = selection.copyWith(extentIndex: extent.index, extentOffset: extent.offset);
     }
     if (widget.controller.selection == selection) {
       return;
@@ -374,6 +397,34 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
       composing: TextRange.empty,
     );
     widget.controller.makeCursorVisible();
+  }
+
+  /// DotPad: moves [position] to the end (forward) or the start of the word it is in.
+  CodeLinePosition _snapToWord(CodeLinePosition position, {required bool forward}) {
+    final CodeLines lines = widget.controller.codeLines;
+    if (position.index >= lines.length) {
+      return position;
+    }
+    final String text = lines[position.index].text;
+    int offset = min(position.offset, text.length);
+    bool isWord(int i) {
+      final int c = text.codeUnitAt(i);
+      return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 0x80;
+    }
+    if (forward) {
+      if (offset > 0 && offset < text.length && isWord(offset - 1) && isWord(offset)) {
+        while (offset < text.length && isWord(offset)) {
+          offset++;
+        }
+      }
+    } else {
+      if (offset > 0 && offset < text.length && isWord(offset - 1) && isWord(offset)) {
+        while (offset > 0 && isWord(offset - 1)) {
+          offset--;
+        }
+      }
+    }
+    return CodeLinePosition(index: position.index, offset: offset);
   }
 
   void _selectPosition(Offset offset, _SelectionChangedCause cause) {

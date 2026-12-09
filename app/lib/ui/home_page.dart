@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/language.dart';
 import '../core/protocol.dart';
 import '../platform/platform.dart' as platform;
+import '../platform/window_chrome.dart';
 import '../services/connection.dart';
 import '../services/editor_keymap.dart';
 import '../services/settings.dart';
@@ -208,7 +210,10 @@ class _HomePageState extends State<HomePage> {
                       child: Sidebar(workspace: ws, onOpened: () => Navigator.of(context).maybePop()),
                     ),
                   ),
+            // The top bar takes the top inset itself (status bar, camera cutout), so that its colour reaches the
+            // top of the screen.
             body: SafeArea(
+              top: false,
               child: Column(
                 children: [
                   _TopBar(
@@ -255,6 +260,7 @@ class _HomePageState extends State<HomePage> {
       session: s,
       fontSize: settings.editorFontSize,
       wordWrap: settings.wordWrap,
+      enterAcceptsCompletion: settings.enterAcceptsCompletion,
       keymapHint: _keymap.hint,
     );
   }
@@ -313,10 +319,11 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _narrowBody() {
+  Widget _narrowBody() => KeyboardVisibilityBuilder(builder: _narrowBodyFor);
+
+  Widget _narrowBodyFor(BuildContext context, bool keyboard) {
     final c = DotPadColors.of(context);
     final s = ws.active;
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Column(
       children: [
         Expanded(
@@ -476,11 +483,19 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = WindowChrome.instance;
+    return ListenableBuilder(listenable: chrome, builder: (context, _) => _bar(context, chrome));
+  }
+
+  Widget _bar(BuildContext context, WindowChrome chrome) {
     final c = DotPadColors.of(context);
     final s = workspace.active;
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+    final top = MediaQuery.paddingOf(context).top;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final buttons = chrome.drawsWindowButtons;
+    Widget bar = Container(
+      height: 48 + top,
+      padding: EdgeInsets.only(left: 8 + chrome.leadingInset, right: buttons ? 0 : 8, top: top),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.border)),
@@ -597,7 +612,123 @@ class _TopBar extends StatelessWidget {
             tooltip: '설정 (Ctrl+,)',
             onPressed: () => showSettingsDialog(context, settings, connection, session: workspace.active),
           ),
+          if (buttons) ...[const SizedBox(width: 6), _WindowButtons(chrome: chrome)],
         ],
+      ),
+    );
+    if (chrome.titleBarHidden) {
+      // The empty parts of the header move the window; a double click maximizes it.
+      bar = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanStart: (_) => chrome.startDrag(),
+        onDoubleTap: chrome.toggleMaximize,
+        child: bar,
+      );
+      if (defaultTargetPlatform == TargetPlatform.windows && !chrome.maximized) {
+        // Windows has no top frame left to resize the window from.
+        bar = Stack(
+          children: [
+            bar,
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: 4,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeUp,
+                child: GestureDetector(behavior: HitTestBehavior.opaque, onPanStart: (_) => chrome.startResizeTop()),
+              ),
+            ),
+          ],
+        );
+      }
+    }
+    // Status bar icons that read on the header (Android, iOS).
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+        statusBarColor: const Color(0x00000000),
+        systemNavigationBarColor: c.surface,
+      ),
+      child: bar,
+    );
+  }
+}
+
+/// Minimize, maximize / restore and close, drawn by the app once the title bar is hidden (Windows, Linux).
+class _WindowButtons extends StatelessWidget {
+  const _WindowButtons({required this.chrome});
+
+  final WindowChrome chrome;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _WindowButton(icon: Icons.remove, tooltip: '최소화', onPressed: chrome.minimize),
+        _WindowButton(
+          icon: chrome.maximized ? Icons.filter_none : Icons.crop_square,
+          iconSize: chrome.maximized ? 13 : 15,
+          tooltip: chrome.maximized ? '이전 크기로 복원' : '최대화',
+          onPressed: chrome.toggleMaximize,
+        ),
+        _WindowButton(icon: Icons.close, tooltip: '닫기', onPressed: chrome.close, close: true),
+      ],
+    );
+  }
+}
+
+class _WindowButton extends StatefulWidget {
+  const _WindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconSize = 16,
+    this.close = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final double iconSize;
+  final bool close;
+
+  @override
+  State<_WindowButton> createState() => _WindowButtonState();
+}
+
+class _WindowButtonState extends State<_WindowButton> {
+  bool _hover = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final Color? background = widget.close
+        ? (_hover ? (_down ? const Color(0xFFB2271A) : const Color(0xFFC42B1C)) : null)
+        : (_hover ? c.text.withValues(alpha: _down ? 0.14 : 0.08) : null);
+    final color = widget.close && _hover ? Colors.white : c.textMuted;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = _down = false),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _down = true),
+          onTapCancel: () => setState(() => _down = false),
+          onTap: () {
+            setState(() => _down = false);
+            widget.onPressed();
+          },
+          child: Container(
+            width: 46,
+            height: double.infinity,
+            color: background,
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: color),
+          ),
+        ),
       ),
     );
   }
@@ -907,7 +1038,7 @@ class _StatusBar extends StatelessWidget {
     final c = DotPadColors.of(context);
     final style = TextStyle(fontSize: 11.5, color: c.textMuted);
     return ListenableBuilder(
-      listenable: session,
+      listenable: Listenable.merge([session, session.editorChanges]),
       builder: (context, _) {
         final sel = session.controller.selection;
         final d = session.diagnosticAtCaret;
@@ -968,5 +1099,37 @@ class _StatusBar extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// Builds [builder] again only when the on-screen keyboard shows or hides, not on every frame of its animation
+/// (reading the insets directly would rebuild the whole page, editor included, for each frame).
+class KeyboardVisibilityBuilder extends StatefulWidget {
+  const KeyboardVisibilityBuilder({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, bool keyboardVisible) builder;
+
+  @override
+  State<KeyboardVisibilityBuilder> createState() => _KeyboardVisibilityBuilderState();
+}
+
+class _KeyboardVisibilityBuilderState extends State<KeyboardVisibilityBuilder> {
+  bool? _visible;
+  Widget? _child;
+
+  @override
+  void didUpdateWidget(KeyboardVisibilityBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _child = null; // the parent rebuilt: build again
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (visible != _visible || _child == null) {
+      _visible = visible;
+      _child = widget.builder(context, visible);
+    }
+    return _child!;
   }
 }
