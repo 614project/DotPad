@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// The app window's frame: on desktop the content can extend into the title bar (DotPad then draws the
 /// window buttons on Windows and Linux, macOS keeps its own), and on Android the status bar can be hidden
@@ -128,5 +129,26 @@ class WindowChrome extends ChangeNotifier {
     } on PlatformException {
       return null;
     }
+  }
+}
+
+/// In full screen on Android the app also takes the strip the status bar left behind. Flutter still reports the
+/// camera cutout there as top padding once the status bar is hidden; dropping it lets every screen (top bar,
+/// drawer, sheets) start at the very top.
+class FullScreenInsets extends StatelessWidget {
+  const FullScreenInsets({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = WindowChrome.instance;
+    return ListenableBuilder(
+      listenable: chrome,
+      builder: (context, child) => WindowChrome.isAndroid && chrome.fullScreen
+          ? MediaQuery.removePadding(context: context, removeTop: true, child: child!)
+          : child!,
+      child: child,
+    );
   }
 }

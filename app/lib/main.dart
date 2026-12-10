@@ -74,6 +74,7 @@ class _DotPadAppState extends State<DotPadApp> {
         themeMode: widget.settings.themeMode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        builder: (context, child) => FullScreenInsets(child: child!),
         home: HomePage(settings: widget.settings, connection: widget.connection, workspace: widget.workspace),
       ),
     );
