@@ -146,6 +146,17 @@ jobs:
           # Only the app builds: the Docker job also uploads a build record, which is not a release file.
           pattern: DotPad-*
           merge-multiple: true
+          # The desktop packages are zip files themselves: attach them as they are, not their contents.
+          skip-decompress: true
+      - name: Check the files
+        run: |
+          ls -la dist
+          for f in DotPad-linux-x64.tar.gz DotPad-macos-arm64.zip DotPad-windows-x64.zip \
+                   DotPad-android-arm64-v8a.apk DotPad-android-x86_64.apk DotPad-android-armeabi-v7a.apk; do
+            [ -f "dist/$f" ] || { echo "::error::missing $f"; exit 1; }
+          done
+          extra=$(find dist -mindepth 1 -maxdepth 1 ! -name 'DotPad-*')
+          [ -z "$extra" ] || { echo "::error::unexpected files: $extra"; exit 1; }
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
