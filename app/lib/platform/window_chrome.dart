@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show DisplayFeatureType;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -132,9 +134,10 @@ class WindowChrome extends ChangeNotifier {
   }
 }
 
-/// In full screen on Android the app also takes the strip the status bar left behind. Flutter still reports the
-/// camera cutout there as top padding once the status bar is hidden; dropping it lets every screen (top bar,
-/// drawer, sheets) start at the very top.
+/// In full screen on Android the app also takes the strips the status bar and the camera cutout leave, in every
+/// orientation and on tablets alike: Flutter keeps reporting the cutout as padding (at the top in portrait, at a
+/// side in landscape) once the status bar is hidden. Dropping it lets every screen (top bar, sidebar, drawer,
+/// sheets) reach the edges. The navigation bar's padding stays, so nothing goes under its buttons.
 class FullScreenInsets extends StatelessWidget {
   const FullScreenInsets({super.key, required this.child});
 
@@ -145,10 +148,32 @@ class FullScreenInsets extends StatelessWidget {
     final chrome = WindowChrome.instance;
     return ListenableBuilder(
       listenable: chrome,
-      builder: (context, child) => WindowChrome.isAndroid && chrome.fullScreen
-          ? MediaQuery.removePadding(context: context, removeTop: true, child: child!)
-          : child!,
+      builder: (context, child) {
+        if (!WindowChrome.isAndroid || !chrome.fullScreen) return child!;
+        final data = MediaQuery.of(context);
+        return MediaQuery(data: withoutCutout(data), child: child!);
+      },
       child: child,
     );
+  }
+
+  /// [data] without the top padding and without the cutout's padding at the other edges.
+  @visibleForTesting
+  static MediaQueryData withoutCutout(MediaQueryData data) {
+    final size = data.size;
+    var left = 0.0, right = 0.0, bottom = 0.0;
+    for (final f in data.displayFeatures) {
+      if (f.type != DisplayFeatureType.cutout) continue;
+      final b = f.bounds;
+      if (b.left <= 1) left = math.max(left, b.right);
+      if (b.right >= size.width - 1) right = math.max(right, size.width - b.left);
+      if (b.bottom >= size.height - 1) bottom = math.max(bottom, size.height - b.top);
+    }
+    // Padding no deeper than the cutout (with a little slack for the system's rounding) is the cutout's alone;
+    // deeper padding there is the navigation bar's and stays.
+    double strip(double padding, double cutout) => cutout > 0 && padding <= cutout + 8 ? 0 : padding;
+    EdgeInsets fix(EdgeInsets e) =>
+        EdgeInsets.fromLTRB(strip(e.left, left), 0, strip(e.right, right), strip(e.bottom, bottom));
+    return data.copyWith(padding: fix(data.padding), viewPadding: fix(data.viewPadding));
   }
 }
