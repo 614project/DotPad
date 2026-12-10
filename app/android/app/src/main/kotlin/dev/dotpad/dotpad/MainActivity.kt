@@ -77,7 +77,7 @@ class MainActivity : FlutterActivity() {
 /**
  * What the Dart side needs to run DotPad.Server on the device (see scripts/prepare-android-runtime.sh).
  *
- * The native host and OpenSSL are packaged as lib/<abi>/*.so, because Android only executes and loads native
+ * The native host and OpenSSL are packaged as native libraries (lib/<abi>/lib…so), because Android only executes and loads native
  * code from the app's native library directory. The server ships as assets/dotnet/<abi>.server.zip and is unpacked
  * into the app's files directory once per installed version. The .NET runtime is not in the APK: the Dart side
  * downloads what assets/dotnet/<abi>.runtime.json lists into files/dotnet the first time, and keeps it across
