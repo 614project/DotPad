@@ -137,6 +137,8 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
   late final _CodeAutocompleteNavigateAction _navigateAction;
   late final _CodeAutocompleteAction _selectAction;
   late final _CodeAutocompleteAction<CodeShortcutIndentIntent> _tabAction;
+  // DOTPAD: Esc closes the prompts.
+  late final _CodeAutocompleteAction<CodeShortcutEscIntent> _escAction;
 
   ValueChanged<CodeAutocompleteResult>? _onAutocomplete;
   OverlayEntry? _overlayEntry;
@@ -188,6 +190,15 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
         return intent;
       },
     );
+    _escAction = _CodeAutocompleteAction<CodeShortcutEscIntent>(
+      onInvoke: (intent) {
+        if (_overlayEntry == null) {
+          return null;
+        }
+        dismiss();
+        return intent;
+      },
+    );
     widget.refreshListenable?.addListener(_refresh);
   }
 
@@ -228,6 +239,7 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
         if (widget.acceptWithEnter)
           CodeShortcutNewLineIntent: _selectAction,
         CodeShortcutIndentIntent: _tabAction,
+        CodeShortcutEscIntent: _escAction,
       },
       child: widget.child
     );
@@ -275,6 +287,7 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
     _navigateAction.setEnabled(true);
     _selectAction.setEnabled(true);
     _tabAction.setEnabled(true);
+    _escAction.setEnabled(true);
   }
 
   void dismiss() {
@@ -286,6 +299,7 @@ class _CodeAutocompleteState extends State<_CodeAutocomplete> {
     _navigateAction.setEnabled(false);
     _selectAction.setEnabled(false);
     _tabAction.setEnabled(false);
+    _escAction.setEnabled(false);
   }
 
   Widget _buildWidget(BuildContext context, LayerLink layerLink, Offset position, double lineHeight) {

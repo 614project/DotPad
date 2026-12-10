@@ -29,7 +29,7 @@ class LanguageBadge extends StatelessWidget {
 }
 
 /// A compact icon button with a tooltip.
-class ToolButton extends StatelessWidget {
+class ToolButton extends StatefulWidget {
   const ToolButton({
     super.key,
     required this.icon,
@@ -48,23 +48,40 @@ class ToolButton extends StatelessWidget {
   final bool active;
 
   @override
+  State<ToolButton> createState() => _ToolButtonState();
+}
+
+class _ToolButtonState extends State<ToolButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = DotPadColors.of(context);
+    final enabled = widget.onPressed != null;
+    final hover = _hover && enabled;
+    final Color iconColor = !enabled
+        ? c.textFaint
+        : widget.color ?? (widget.active ? c.accent : (hover ? c.text : c.textMuted));
     return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(7),
-        onTap: onPressed,
-        hoverColor: c.text.withValues(alpha: 0.06),
-        child: Container(
-          padding: const EdgeInsets.all(6),
-          decoration: active
-              ? BoxDecoration(color: c.accent.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(7))
-              : null,
-          child: Icon(
-            icon,
-            size: size,
-            color: onPressed == null ? c.textFaint : (color ?? (active ? c.accent : c.textMuted)),
+      message: widget.tooltip,
+      // Its own (transparent) material: ink drawn on the page's material would hide under a coloured bar.
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          onTap: widget.onPressed,
+          onHover: (v) => setState(() => _hover = v),
+          hoverColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? c.accent.withValues(alpha: hover ? 0.24 : 0.16)
+                  : (hover ? c.text.withValues(alpha: 0.10) : Colors.transparent),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(widget.icon, size: widget.size, color: iconColor),
           ),
         ),
       ),
@@ -109,7 +126,7 @@ class Splitter extends StatelessWidget {
   }
 }
 
-class PillButton extends StatelessWidget {
+class PillButton extends StatefulWidget {
   const PillButton({
     super.key,
     required this.icon,
@@ -126,32 +143,56 @@ class PillButton extends StatelessWidget {
   final bool filled;
 
   @override
+  State<PillButton> createState() => _PillButtonState();
+}
+
+class _PillButtonState extends State<PillButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = DotPadColors.of(context);
-    final col = color ?? c.accent;
+    final col = widget.color ?? c.accent;
+    final enabled = widget.onPressed != null;
+    final hover = _hover && enabled;
+    final filled = widget.filled;
+    // Hover: a filled pill gets lighter, an outlined one gets a tint and a border in its colour.
+    final Color background = filled
+        ? (!enabled ? col.withValues(alpha: 0.45) : (hover ? Color.lerp(col, Colors.white, 0.16)! : col))
+        : (hover ? col.withValues(alpha: 0.14) : Colors.transparent);
     return Material(
-      color: filled ? col : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+      type: MaterialType.transparency,
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: onPressed,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: filled
-              ? null
-              : BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: c.border),
-                ),
+        onTap: widget.onPressed,
+        onHover: (v) => setState(() => _hover = v),
+        hoverColor: Colors.transparent,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 90),
+          padding: EdgeInsets.symmetric(horizontal: widget.label.isEmpty ? 9 : 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(8),
+            border: filled ? null : Border.all(color: hover ? col.withValues(alpha: 0.7) : c.border),
+            boxShadow: filled && hover
+                ? [BoxShadow(color: col.withValues(alpha: 0.35), blurRadius: 8, offset: const Offset(0, 2))]
+                : null,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: filled ? Colors.white : col),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: filled ? Colors.white : c.text),
-              ),
+              Icon(widget.icon, size: 16, color: filled ? Colors.white : (enabled ? col : c.textFaint)),
+              if (widget.label.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: filled ? Colors.white : (enabled ? c.text : c.textFaint),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

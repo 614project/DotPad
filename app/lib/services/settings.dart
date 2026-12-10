@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/camera_hole.dart';
 import '../core/snippets.dart';
 
 /// Where DotPad gets its compiler from.
@@ -57,6 +58,10 @@ class AppSettings extends ChangeNotifier {
   /// Android: the status bar is hidden and the app uses the whole screen.
   bool get fullScreen => _prefs.getBool('fullScreen') ?? true;
   set fullScreen(bool v) => _set('fullScreen', v);
+
+  /// Where the front camera cuts into the screen, so that the top bar keeps it clear (Android full screen).
+  CameraHole get cameraHole => CameraHole.parse(_prefs.getString('cameraHole'));
+  set cameraHole(CameraHole v) => _set('cameraHole', v.name);
 
   bool get liveDiagnostics => _prefs.getBool('liveDiagnostics') ?? true;
   set liveDiagnostics(bool v) => _set('liveDiagnostics', v);

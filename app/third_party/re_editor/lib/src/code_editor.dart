@@ -551,10 +551,11 @@ class _CodeEditorState extends State<CodeEditor> {
         key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.tab)) {
       return KeyEventResult.ignored;
     }
-    // The completion popup takes up / down and Tab while it shows (Enter stays a new line on phones).
+    // The completion popup takes up / down, Tab and Esc while it shows (Enter stays a new line on phones).
     final Intent? popupIntent = key == LogicalKeyboardKey.arrowUp ? const CodeShortcutCursorMoveIntent(AxisDirection.up)
       : key == LogicalKeyboardKey.arrowDown ? const CodeShortcutCursorMoveIntent(AxisDirection.down)
       : key == LogicalKeyboardKey.tab && !shift ? const CodeShortcutIndentIntent()
+      : key == LogicalKeyboardKey.escape ? const CodeShortcutEscIntent()
       : null;
     if (popupIntent != null && _invokeIfEnabled(popupIntent)) {
       return KeyEventResult.handled;

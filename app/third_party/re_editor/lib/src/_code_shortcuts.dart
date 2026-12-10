@@ -89,6 +89,12 @@ class _CodeShortcutActions extends StatelessWidget {
         actions[intent.runtimeType] = _EscCallbackAction(
           controller: editingController,
           findController: findController,
+          // DOTPAD: Esc also closes the autocomplete prompts.
+          promptsShowing: () =>
+              context
+                  .findAncestorStateOfType<_CodeAutocompleteState>()
+                  ?.isShowing ??
+              false,
           onInvoke: (intent) {
             return _onAction(context, intent);
           },
@@ -108,8 +114,38 @@ class _CodeShortcutActions extends StatelessWidget {
         DoNothingAndStopPropagationTextIntent:
             DoNothingAction(consumesKey: false),
       },
-      if (overrideActions != null) ...overrideActions!
+      if (overrideActions != null)
+        for (final MapEntry<Type, Action<Intent>> entry
+            in overrideActions!.entries)
+          entry.key: _OverrideCallbackAction(
+            target: entry.value,
+            onInvoke: (intent) {
+              return _onOverrideAction(context, intent, entry.value);
+            },
+          ),
     }, child: child);
+  }
+
+  // DOTPAD: an override action yields to an enabled action above the editor
+  // first, as the built-in actions do: the autocomplete's Tab / Enter / arrow
+  // keys keep working when the app overrides those intents.
+  Object? _onOverrideAction(
+      BuildContext context, Intent intent, Action<Intent> override) {
+    final Action<Intent>? action = Actions.maybeFind(context, intent: intent);
+    if (action != null &&
+        action.isActionEnabled &&
+        action.consumesKey(intent)) {
+      if (action is CallbackAction) {
+        action.invoke(intent);
+      }
+      return null;
+    }
+    final Object? result =
+        const ActionDispatcher().invokeAction(override, intent, context);
+    if (intent is! CodeShortcutDeleteIntent) {
+      context.findAncestorStateOfType<_CodeAutocompleteState>()?.dismiss();
+    }
+    return result;
   }
 
   static final Map<Type,
@@ -316,19 +352,39 @@ class _CompoDoNothingCallbackAction<T extends Intent>
   }
 }
 
+class _OverrideCallbackAction<T extends Intent> extends CallbackAction<T> {
+  final Action<Intent> target;
+
+  _OverrideCallbackAction({
+    required this.target,
+    required super.onInvoke,
+  });
+
+  @override
+  bool isEnabled(T intent) => target.isEnabled(intent);
+
+  @override
+  bool consumesKey(T intent) => target.consumesKey(intent);
+}
+
 class _EscCallbackAction<T extends Intent> extends CallbackAction<T> {
   final CodeLineEditingController controller;
   final CodeFindController? findController;
 
+  final bool Function() promptsShowing;
+
   _EscCallbackAction({
     required this.controller,
     required this.findController,
+    required this.promptsShowing,
     required super.onInvoke,
   });
 
   @override
   bool isEnabled(T intent) {
     return !controller.isComposing &&
-        (findController?.value != null || !controller.selection.isCollapsed);
+        (findController?.value != null ||
+            !controller.selection.isCollapsed ||
+            promptsShowing());
   }
 }

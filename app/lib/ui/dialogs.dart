@@ -9,6 +9,7 @@ import '../platform/window_chrome.dart';
 import '../services/connection.dart';
 import '../services/settings.dart';
 import '../services/workspace.dart';
+import 'camera_hole.dart';
 import 'common.dart';
 import 'snippets_dialog.dart';
 import 'theme.dart';
@@ -493,6 +494,29 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                   ),
                 if (WindowChrome.isAndroid)
                   _switch(context, '전체 화면 (상태 표시줄 숨기기)', s.fullScreen, (v) => s.fullScreen = v),
+                if (WindowChrome.isAndroid && s.fullScreen) ...[
+                  Row(
+                    children: [
+                      const Expanded(child: Text('카메라 구멍 위치', style: TextStyle(fontSize: 13.5))),
+                      DropdownButton<CameraHole>(
+                        value: s.cameraHole,
+                        isDense: true,
+                        underline: const SizedBox(),
+                        borderRadius: BorderRadius.circular(8),
+                        style: TextStyle(fontSize: 13.5, color: c.text),
+                        items: [for (final h in CameraHole.values) DropdownMenuItem(value: h, child: Text(h.label))],
+                        onChanged: (v) => s.cameraHole = v ?? CameraHole.auto,
+                      ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 4),
+                    child: Text(
+                      '상단 바의 버튼이 카메라를 피해 놓입니다. 자동은 기기가 알려 주는 위치를 따릅니다.',
+                      style: TextStyle(fontSize: 11.5, color: c.textMuted),
+                    ),
+                  ),
+                ],
                 _section(context, '편집기'),
                 _switch(context, '자동 완성', s.autoCompletion, (v) => s.autoCompletion = v),
                 _switch(

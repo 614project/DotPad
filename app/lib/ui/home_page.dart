@@ -12,6 +12,7 @@ import '../services/connection.dart';
 import '../services/editor_keymap.dart';
 import '../services/settings.dart';
 import '../services/workspace.dart';
+import 'camera_hole.dart';
 import 'common.dart';
 import 'console_panel.dart';
 import 'debug_panel.dart';
@@ -493,128 +494,59 @@ class _TopBar extends StatelessWidget {
     final top = MediaQuery.paddingOf(context).top;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final buttons = chrome.drawsWindowButtons;
+    final leftPad = 8 + chrome.leadingInset;
+    final span = cameraHoleSpan(context, settings.cameraHole);
+    // The camera cuts into a phone's bar: the version and build menus fold into one button, so the file name
+    // keeps some room.
+    final condensed = span != null && !wide;
+    Widget row() => HoleAwareRow(
+      // The bar spans the screen, so the row starts at its left padding.
+      hole: span == null ? null : (span.$1 - leftPad, span.$2 - leftPad),
+      leading: [
+        ToolButton(
+          icon: wide ? Icons.view_sidebar_outlined : Icons.menu,
+          tooltip: wide ? '사이드바 (Ctrl+B)' : '프로젝트',
+          onPressed: onMenu,
+        ),
+        if (wide) const Padding(padding: EdgeInsets.only(right: 12), child: _Wordmark()),
+      ],
+      flexible: s == null ? null : _fileChip(context, c, s),
+      flexibleMinWidth: 66,
+      afterFlexible: [
+        if (s != null && !condensed) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 2),
+            child: _VersionMenu(session: s, connection: connection, compact: !wide),
+          ),
+          _RunOptionsMenu(session: s, connection: connection, compact: !wide),
+        ],
+      ],
+      trailing: [
+        if (wide)
+          Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: _ConnectionChip(connection: connection),
+          ),
+        if (s != null && condensed) _BuildMenu(session: s, connection: connection),
+        if (s != null) _runGroup(c, s),
+        // Phones: new projects are made from the project drawer (Ctrl+N with a keyboard); the space goes to the
+        // file name and the debug button.
+        ToolButton(
+          icon: Icons.settings_outlined,
+          tooltip: '설정 (Ctrl+,)',
+          onPressed: () => showSettingsDialog(context, settings, connection, session: workspace.active),
+        ),
+        if (buttons) _WindowButtons(chrome: chrome),
+      ],
+    );
     Widget bar = Container(
       height: 48 + top,
-      padding: EdgeInsets.only(left: 8 + chrome.leadingInset, right: buttons ? 0 : 8, top: top),
+      padding: EdgeInsets.only(left: leftPad, right: buttons ? 0 : 8, top: top),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: Row(
-        children: [
-          ToolButton(
-            icon: wide ? Icons.view_sidebar_outlined : Icons.menu,
-            tooltip: wide ? '사이드바 (Ctrl+B)' : '프로젝트',
-            onPressed: onMenu,
-          ),
-          const SizedBox(width: 6),
-          if (wide) ...[const _Wordmark(), const SizedBox(width: 18)],
-          if (s != null)
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ListenableBuilder(
-                  listenable: s,
-                  builder: (context, _) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => showQuickSwitcher(context, workspace),
-                          child: Tooltip(
-                            message: '프로젝트 전환 (Ctrl+P)',
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: c.surfaceHigh,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: c.border),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  LanguageBadge(s.project.language, size: 20),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      s.project.fileName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Icon(Icons.unfold_more, size: 15, color: c.textFaint),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _VersionMenu(session: s, connection: connection, compact: !wide),
-                      const SizedBox(width: 6),
-                      _RunOptionsMenu(session: s, connection: connection, compact: !wide),
-                    ],
-                  ),
-                ),
-              ),
-            )
-          else
-            const Spacer(),
-          if (wide) _ConnectionChip(connection: connection),
-          const SizedBox(width: 8),
-          if (s != null)
-            ListenableBuilder(
-              listenable: s,
-              builder: (context, _) => s.isBusy
-                  ? PillButton(icon: Icons.stop_rounded, label: wide ? '중지' : '', color: c.error, onPressed: onStop)
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (wide)
-                          Tooltip(
-                            message: s.canDebug ? '디버그 (F5: 중단점이 있으면 디버그, F10/F11: 한 단계씩)' : 'F# 은 디버거를 지원하지 않습니다',
-                            child: PillButton(
-                              icon: Icons.bug_report_outlined,
-                              label: '디버그',
-                              filled: false,
-                              color: c.warning,
-                              onPressed: connection.client == null || !s.canDebug ? null : onDebug,
-                            ),
-                          )
-                        else
-                          ToolButton(
-                            icon: Icons.bug_report_outlined,
-                            tooltip: s.canDebug ? '디버그' : 'F# 은 디버거를 지원하지 않습니다',
-                            color: c.warning,
-                            onPressed: connection.client == null || !s.canDebug ? null : onDebug,
-                          ),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: '실행 (Ctrl+Enter, Ctrl+F5)',
-                          child: PillButton(
-                            icon: Icons.play_arrow_rounded,
-                            label: wide ? '실행' : '',
-                            color: c.success.withValues(alpha: 0.9),
-                            onPressed: connection.client == null ? null : onRun,
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          const SizedBox(width: 4),
-          // Phones: new projects are made from the project drawer (Ctrl+N with a keyboard); the space goes to the
-          // file name and the debug button.
-          ToolButton(
-            icon: Icons.settings_outlined,
-            tooltip: '설정 (Ctrl+,)',
-            onPressed: () => showSettingsDialog(context, settings, connection, session: workspace.active),
-          ),
-          if (buttons) ...[const SizedBox(width: 6), _WindowButtons(chrome: chrome)],
-        ],
-      ),
+      child: s == null ? row() : ListenableBuilder(listenable: s, builder: (context, _) => row()),
     );
     if (chrome.titleBarHidden) {
       // The empty parts of the header move the window; a double click maximizes it.
@@ -650,6 +582,78 @@ class _TopBar extends StatelessWidget {
         systemNavigationBarColor: c.surface,
       ),
       child: bar,
+    );
+  }
+
+  Widget _fileChip(BuildContext context, DotPadColors c, ProjectSession s) => InkWell(
+    borderRadius: BorderRadius.circular(8),
+    onTap: () => showQuickSwitcher(context, workspace),
+    child: Tooltip(
+      message: '프로젝트 전환 (Ctrl+P)',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: c.surfaceHigh,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LanguageBadge(s.project.language, size: 20),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                s.project.fileName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.unfold_more, size: 15, color: c.textFaint),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _runGroup(DotPadColors c, ProjectSession s) {
+    if (s.isBusy) {
+      return PillButton(icon: Icons.stop_rounded, label: wide ? '중지' : '', color: c.error, onPressed: onStop);
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (wide)
+          Tooltip(
+            message: s.canDebug ? '디버그 (F5: 중단점이 있으면 디버그, F10/F11: 한 단계씩)' : 'F# 은 디버거를 지원하지 않습니다',
+            child: PillButton(
+              icon: Icons.bug_report_outlined,
+              label: '디버그',
+              filled: false,
+              color: c.warning,
+              onPressed: connection.client == null || !s.canDebug ? null : onDebug,
+            ),
+          )
+        else
+          ToolButton(
+            icon: Icons.bug_report_outlined,
+            tooltip: s.canDebug ? '디버그' : 'F# 은 디버거를 지원하지 않습니다',
+            color: c.warning,
+            onPressed: connection.client == null || !s.canDebug ? null : onDebug,
+          ),
+        const SizedBox(width: 6),
+        Tooltip(
+          message: '실행 (Ctrl+Enter, Ctrl+F5)',
+          child: PillButton(
+            icon: Icons.play_arrow_rounded,
+            label: wide ? '실행' : '',
+            color: c.success.withValues(alpha: 0.9),
+            onPressed: connection.client == null ? null : onRun,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -849,47 +853,11 @@ class _RunOptionsMenu extends StatelessWidget {
       listenable: connection,
       builder: (context, _) {
         final info = connection.info;
-        // Before the server answers, keep the choice available; the run falls back to the JIT if it must.
-        final aotAvailable = info == null || info.nativeAot;
         return PopupMenuButton<String>(
           tooltip: '빌드 구성 · Native AOT',
           position: PopupMenuPosition.under,
-          onSelected: (v) => switch (v) {
-            'debug' => session.setRelease(false),
-            'release' => session.setRelease(true),
-            'aot' => session.setNativeAot(!p.nativeAot),
-            _ => null,
-          },
-          itemBuilder: (context) => [
-            _header(context, '빌드 구성'),
-            CheckedPopupMenuItem(
-              value: 'debug',
-              checked: !p.release,
-              height: 44,
-              child: _item('Debug', '최적화 없음 · DEBUG 정의'),
-            ),
-            CheckedPopupMenuItem(
-              value: 'release',
-              checked: p.release,
-              height: 44,
-              child: _item('Release', '최적화 · DEBUG 없음'),
-            ),
-            const PopupMenuDivider(),
-            CheckedPopupMenuItem(
-              value: 'aot',
-              checked: p.nativeAot,
-              enabled: aotAvailable || p.nativeAot,
-              height: 44,
-              child: _item(
-                'Native AOT',
-                aotAvailable
-                    ? (p.language == Language.fsharp
-                          ? '네이티브 실행 파일로 빌드 · F# 의 printf 계열은 동작하지 않을 수 있음'
-                          : '네이티브 실행 파일로 빌드해서 실행 (빌드에 몇 초 걸림)')
-                    : nativeAotUnavailableText(info.nativeAotUnavailableReason),
-              ),
-            ),
-          ],
+          onSelected: (v) => onSelected(session, v),
+          itemBuilder: (context) => items(context, session, info),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             decoration: BoxDecoration(
@@ -914,6 +882,40 @@ class _RunOptionsMenu extends StatelessWidget {
     );
   }
 
+  /// The build configuration and Native AOT entries; [onSelected] handles their values.
+  static List<PopupMenuEntry<String>> items(BuildContext context, ProjectSession session, ServerInfo? info) {
+    final p = session.project;
+    // Before the server answers, keep the choice available; the run falls back to the JIT if it must.
+    final aotAvailable = info == null || info.nativeAot;
+    return [
+      _header(context, '빌드 구성'),
+      CheckedPopupMenuItem(value: 'debug', checked: !p.release, height: 44, child: _item('Debug', '최적화 없음 · DEBUG 정의')),
+      CheckedPopupMenuItem(value: 'release', checked: p.release, height: 44, child: _item('Release', '최적화 · DEBUG 없음')),
+      const PopupMenuDivider(),
+      CheckedPopupMenuItem(
+        value: 'aot',
+        checked: p.nativeAot,
+        enabled: aotAvailable || p.nativeAot,
+        height: 44,
+        child: _item(
+          'Native AOT',
+          aotAvailable
+              ? (p.language == Language.fsharp
+                    ? '네이티브 실행 파일로 빌드 · F# 의 printf 계열은 동작하지 않을 수 있음'
+                    : '네이티브 실행 파일로 빌드해서 실행 (빌드에 몇 초 걸림)')
+              : nativeAotUnavailableText(info.nativeAotUnavailableReason),
+        ),
+      ),
+    ];
+  }
+
+  static void onSelected(ProjectSession session, String value) => switch (value) {
+    'debug' => session.setRelease(false),
+    'release' => session.setRelease(true),
+    'aot' => session.setNativeAot(!session.project.nativeAot),
+    _ => null,
+  };
+
   static PopupMenuEntry<String> _header(BuildContext context, String text) => PopupMenuItem<String>(
     enabled: false,
     height: 28,
@@ -931,6 +933,56 @@ class _RunOptionsMenu extends StatelessWidget {
       Text(subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF8B93A7))),
     ],
   );
+}
+
+/// The language version and the build options in one button, for a phone whose camera cuts into the top bar.
+class _BuildMenu extends StatelessWidget {
+  const _BuildMenu({required this.session, required this.connection});
+
+  final ProjectSession session;
+  final ServerConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DotPadColors.of(context);
+    final p = session.project;
+    return ListenableBuilder(
+      listenable: connection,
+      builder: (context, _) {
+        final info = connection.info;
+        final lang = p.language;
+        final versions = info?.languages[lang.id]?.versions ?? lang.fallbackVersions;
+        return PopupMenuButton<String>(
+          tooltip: '언어 버전 · 빌드 구성',
+          position: PopupMenuPosition.under,
+          borderRadius: BorderRadius.circular(6),
+          onSelected: (v) =>
+              v.startsWith('v:') ? session.setLanguageVersion(v.substring(2)) : _RunOptionsMenu.onSelected(session, v),
+          itemBuilder: (context) => [
+            _RunOptionsMenu._header(context, '언어 버전'),
+            for (final v in versions)
+              CheckedPopupMenuItem(
+                value: 'v:$v',
+                checked: v == p.languageVersion,
+                height: 36,
+                child: Text(_VersionMenu._label(lang, v), style: const TextStyle(fontSize: 13.5)),
+              ),
+            const PopupMenuDivider(),
+            ..._RunOptionsMenu.items(context, session, info),
+          ],
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: Icon(
+              p.nativeAot ? Icons.bolt : Icons.tune,
+              size: 18,
+              color: p.nativeAot ? c.accent : (p.release ? c.text : c.textMuted),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ConnectionChip extends StatelessWidget {

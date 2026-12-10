@@ -90,23 +90,28 @@ class EditorPane extends StatelessWidget {
         ),
         hint: '여기에 코드를 입력하세요…',
         indicatorBuilder: (context, editingController, chunkController, notifier) {
-          // Tapping the gutter or a line number toggles a breakpoint (the fold markers keep their own taps).
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (d) => _toggleBreakpointAt(notifier, d.localPosition.dy),
-            child: Row(
-              children: [
-                _Gutter(session: session, notifier: notifier, fontSize: fontSize),
-                DefaultCodeLineNumber(
-                  controller: editingController,
-                  notifier: notifier,
-                  minNumberCount: 3,
-                  textStyle: codeStyle.copyWith(color: c.textFaint, fontSize: fontSize * 0.86),
-                  focusedTextStyle: codeStyle.copyWith(color: c.textMuted, fontSize: fontSize * 0.86),
+          // Tapping the gutter or a line number toggles a breakpoint. The fold markers are outside that area: they
+          // act on the pointer press itself, so a tap there would otherwise fold and toggle a breakpoint at once.
+          return Row(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) => _toggleBreakpointAt(notifier, d.localPosition.dy),
+                child: Row(
+                  children: [
+                    _Gutter(session: session, notifier: notifier, fontSize: fontSize),
+                    DefaultCodeLineNumber(
+                      controller: editingController,
+                      notifier: notifier,
+                      minNumberCount: 3,
+                      textStyle: codeStyle.copyWith(color: c.textFaint, fontSize: fontSize * 0.86),
+                      focusedTextStyle: codeStyle.copyWith(color: c.textMuted, fontSize: fontSize * 0.86),
+                    ),
+                  ],
                 ),
-                DefaultCodeChunkIndicator(width: 18, controller: chunkController, notifier: notifier),
-              ],
-            ),
+              ),
+              DefaultCodeChunkIndicator(width: 18, controller: chunkController, notifier: notifier),
+            ],
           );
         },
         findBuilder: (context, controller, readOnly) => FindBar(controller: controller, readOnly: readOnly),
@@ -496,48 +501,55 @@ class _Gutter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dot = (fontSize * 0.72).clamp(9.0, 14.0);
-    return ListenableBuilder(
-      listenable: Listenable.merge([notifier, session]),
-      builder: (context, _) {
-        final value = notifier.value;
-        final marks = <Widget>[];
-        if (value != null) {
-          final breakpoints = session.project.breakpoints;
-          final paused = session.stopped?.line;
-          for (final p in value.paragraphs) {
-            if (breakpoints.contains(p.index)) {
-              marks.add(
-                Positioned(
-                  top: p.offset.dy + (p.height - dot) / 2,
-                  left: 5,
-                  child: Container(
-                    width: dot,
-                    height: dot,
-                    decoration: const BoxDecoration(shape: BoxShape.circle, color: breakpointColor),
-                  ),
-                ),
-              );
-            }
-            if (paused == p.index) {
-              marks.add(
-                Positioned(
-                  top: p.offset.dy + (p.height - dot - 6) / 2,
-                  left: 3,
-                  child: Icon(Icons.play_arrow_rounded, size: dot + 6, color: pausedColor),
-                ),
-              );
-            }
-          }
-        }
-        return SizedBox(
-          width: dot + 10,
-          child: ClipRect(
-            child: Stack(clipBehavior: Clip.none, children: marks),
-          ),
-        );
-      },
+    // Painted, not built: the editor updates [notifier] while it lays out, when widgets may not rebuild.
+    return SizedBox(
+      width: dot + 10,
+      child: CustomPaint(
+        painter: _GutterPainter(session: session, notifier: notifier, dot: dot),
+        size: Size.infinite,
+      ),
     );
   }
+}
+
+class _GutterPainter extends CustomPainter {
+  _GutterPainter({required this.session, required this.notifier, required this.dot})
+    : super(repaint: Listenable.merge([notifier, session]));
+
+  final ProjectSession session;
+  final CodeIndicatorValueNotifier notifier;
+  final double dot;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final value = notifier.value;
+    if (value == null) return;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    final breakpoints = session.project.breakpoints;
+    final paused = session.stopped?.line;
+    final red = Paint()..color = _Gutter.breakpointColor;
+    final yellow = Paint()..color = _Gutter.pausedColor;
+    for (final p in value.paragraphs) {
+      final center = Offset(5 + dot / 2, p.offset.dy + p.height / 2);
+      if (breakpoints.contains(p.index)) canvas.drawCircle(center, dot / 2, red);
+      if (paused == p.index) {
+        // The statement the debugger stopped at: a yellow arrow over the dot.
+        final h = dot + 2;
+        final left = 4.0;
+        final arrow = Path()
+          ..moveTo(left, center.dy - h / 2)
+          ..lineTo(left + h * 0.9, center.dy)
+          ..lineTo(left, center.dy + h / 2)
+          ..close();
+        canvas.drawPath(arrow, yellow);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_GutterPainter old) => old.session != session || old.notifier != notifier || old.dot != dot;
 }
 
 class CompletionPopup extends StatefulWidget implements PreferredSizeWidget {

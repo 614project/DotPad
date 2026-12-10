@@ -19,7 +19,11 @@ class _Prompts extends m.StatelessWidget implements m.PreferredSizeWidget {
       m.Text('prompts: ${notifier.value.prompts.map((p) => p.word).join(',')}', textDirection: m.TextDirection.ltr);
 }
 
-Future<CodeLineEditingController> _typeWithPopup(WidgetTester tester, {required bool acceptWithEnter}) async {
+Future<CodeLineEditingController> _typeWithPopup(
+  WidgetTester tester, {
+  required bool acceptWithEnter,
+  Map<Type, m.Action<m.Intent>>? overrides,
+}) async {
   final controller = CodeLineEditingController();
   await tester.pumpWidget(
     m.MaterialApp(
@@ -30,7 +34,7 @@ Future<CodeLineEditingController> _typeWithPopup(WidgetTester tester, {required 
             keywordPrompts: const [CodeKeywordPrompt(word: 'Console')],
           ),
           viewBuilder: (context, notifier, onSelected) => _Prompts(notifier),
-          child: CodeEditor(controller: controller, autofocus: true),
+          child: CodeEditor(controller: controller, autofocus: true, shortcutOverrideActions: overrides),
         ),
       ),
     ),
@@ -83,5 +87,35 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(controller.text, 'Console');
+  }, variant: _desktop);
+
+  testWidgets('Tab accepts even when the app overrides Tab (DotPad: snippet fields, indent)', (tester) async {
+    var indented = 0;
+    final overrides = <Type, m.Action<m.Intent>>{
+      CodeShortcutIndentIntent: m.CallbackAction<CodeShortcutIndentIntent>(onInvoke: (_) => indented++),
+    };
+    final controller = await _typeWithPopup(tester, acceptWithEnter: false, overrides: overrides);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(controller.text, 'Console');
+    expect(indented, 0);
+    expect(find.textContaining('prompts:'), findsNothing);
+
+    // With no popup, the override runs.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(indented, 1);
+  }, variant: _desktop);
+
+  testWidgets('Esc closes the popup and keeps the text', (tester) async {
+    final controller = await _typeWithPopup(tester, acceptWithEnter: false);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('prompts:'), findsNothing);
+    expect(controller.text, 'Cons');
+    // Tab now indents instead of completing.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(controller.text, isNot('Console'));
   }, variant: _desktop);
 }

@@ -34,3 +34,6 @@ DotPad needs completion prompts that arrive asynchronously from the language ser
 - `CodeAutocomplete.acceptWithEnter`: with false only Tab accepts a prompt and Enter starts a new line.
 - `CodeLineEditingController.positionScreenOffset` gives the global position of a text position (DotPad places
   its quick info card under the caret).
+- `shortcutOverrideActions` yield to an enabled action above the editor first, as the built-in actions do
+  (`_code_shortcuts.dart`): an app that overrides Tab or Enter still lets the autocomplete accept a prompt.
+- Esc closes the autocomplete prompts (desktop shortcuts and `_onMobileKey`).
