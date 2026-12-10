@@ -9,6 +9,7 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 class MainActivity : FlutterActivity() {
@@ -74,11 +75,13 @@ class MainActivity : FlutterActivity() {
 }
 
 /**
- * The .NET runtime that runs on the device (see scripts/prepare-android-runtime.sh).
+ * What the Dart side needs to run DotPad.Server on the device (see scripts/prepare-android-runtime.sh).
  *
- * The native host is packaged as lib/<abi>/libdotpadhost.so, because Android only executes files from the
- * app's native library directory. The runtime itself ships as assets/dotnet/<abi>.zip and is unpacked into
- * the app's files directory once per installed version; the host loads it from there with dlopen.
+ * The native host and OpenSSL are packaged as lib/<abi>/*.so, because Android only executes and loads native
+ * code from the app's native library directory. The server ships as assets/dotnet/<abi>.server.zip and is unpacked
+ * into the app's files directory once per installed version. The .NET runtime is not in the APK: the Dart side
+ * downloads what assets/dotnet/<abi>.runtime.json lists into files/dotnet the first time, and keeps it across
+ * app updates.
  */
 object DotnetRuntime {
     private const val ASSET_DIR = "dotnet"
@@ -87,56 +90,61 @@ object DotnetRuntime {
     fun prepare(activity: FlutterActivity): Map<String, String>? {
         val context = activity.applicationContext
         val available = context.assets.list(ASSET_DIR)?.toSet() ?: emptySet()
-        val abi = Build.SUPPORTED_ABIS.firstOrNull { "$it.zip" in available } ?: return null
-        val host = File(context.applicationInfo.nativeLibraryDir, "libdotpadhost.so")
+        val abi = Build.SUPPORTED_ABIS.firstOrNull { "$it.server.zip" in available } ?: return null
+        val libraryDir = context.applicationInfo.nativeLibraryDir
+        val host = File(libraryDir, "libdotpadhost.so")
         if (!host.exists()) return null
 
         @Suppress("DEPRECATION")
         val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
         val stamp = "$abi ${pkg.lastUpdateTime}"
-        val root = File(context.filesDir, "dotnet")
-        val stampFile = File(root, ".stamp")
+        val server = File(context.filesDir, "server")
+        val stampFile = File(server, ".stamp")
         if (!stampFile.exists() || stampFile.readText() != stamp) {
-            val staging = File(context.filesDir, "dotnet.tmp")
+            val staging = File(context.filesDir, "server.tmp")
             staging.deleteRecursively()
             staging.mkdirs()
-            val base = staging.canonicalPath + File.separator
-            ZipInputStream(context.assets.open("$ASSET_DIR/$abi.zip").buffered(1 shl 16)).use { zip ->
-                val buffer = ByteArray(1 shl 16)
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val target = File(staging, entry.name)
-                    require(target.canonicalPath.startsWith(base)) { "bad entry ${entry.name}" }
-                    if (entry.isDirectory) {
-                        target.mkdirs()
-                    } else {
-                        target.parentFile?.mkdirs()
-                        target.outputStream().use { out ->
-                            while (true) {
-                                val n = zip.read(buffer)
-                                if (n < 0) break
-                                out.write(buffer, 0, n)
-                            }
-                        }
-                    }
-                }
-            }
+            unzip(context.assets.open("$ASSET_DIR/$abi.server.zip"), staging)
             File(staging, ".stamp").writeText(stamp)
-            root.deleteRecursively()
-            if (!staging.renameTo(root)) throw IllegalStateException("could not install the .NET runtime")
+            server.deleteRecursively()
+            if (!staging.renameTo(server)) throw IllegalStateException("could not install DotPad.Server")
         }
 
-        val framework = File(root, "shared/Microsoft.NETCore.App").listFiles()?.maxByOrNull { it.name }
-            ?: throw IllegalStateException("the .NET runtime is incomplete")
+        val manifest = context.assets.open("$ASSET_DIR/$abi.runtime.json").bufferedReader().use { it.readText() }
         val tmp = File(context.cacheDir, "dotpad").apply { mkdirs() }
         return mapOf(
             "host" to host.absolutePath,
-            "dotnetRoot" to root.absolutePath,
-            "server" to File(root, "server/DotPad.Server.dll").absolutePath,
-            "libraryPath" to framework.absolutePath,
+            "dotnetRoot" to File(context.filesDir, "dotnet").absolutePath,
+            "manifest" to manifest,
+            "server" to File(server, "DotPad.Server.dll").absolutePath,
+            "libraryDir" to libraryDir,
             "tmp" to tmp.absolutePath,
             "home" to context.filesDir.absolutePath,
             "abi" to abi,
         )
+    }
+
+    private fun unzip(input: InputStream, target: File) {
+        val base = target.canonicalPath + File.separator
+        ZipInputStream(input.buffered(1 shl 16)).use { zip ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val file = File(target, entry.name)
+                require(file.canonicalPath.startsWith(base)) { "bad entry ${entry.name}" }
+                if (entry.isDirectory) {
+                    file.mkdirs()
+                } else {
+                    file.parentFile?.mkdirs()
+                    file.outputStream().use { out ->
+                        while (true) {
+                            val n = zip.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

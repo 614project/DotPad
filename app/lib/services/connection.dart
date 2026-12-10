@@ -24,6 +24,10 @@ class ServerConnection extends ChangeNotifier {
   bool isLocal = false;
   final List<String> log = [];
 
+  /// What the local server is doing while it starts (downloading .NET, starting), and how far along (0–1).
+  String? startMessage;
+  double? startFraction;
+
   Uri? _localUri;
   Future<Uri>? _localStart;
   int _generation = 0;
@@ -39,8 +43,16 @@ class ServerConnection extends ChangeNotifier {
   void prestart() {
     if (settings.serverMode == ServerMode.auto && platform.canHostLocalServer) {
       // connect() reports a failure; until it listens, the error must not count as unhandled.
-      (_localStart ??= platform.startLocalServer(_log)).ignore();
+      (_localStart ??= _startLocal()).ignore();
     }
+  }
+
+  Future<Uri> _startLocal() => platform.startLocalServer(_log, progress: _onProgress);
+
+  void _onProgress(String message, double? fraction) {
+    startMessage = message;
+    startFraction = fraction;
+    notifyListeners();
   }
 
   void _log(String line) {
@@ -60,7 +72,7 @@ class ServerConnection extends ChangeNotifier {
       Uri? local;
       if (settings.serverMode == ServerMode.auto && platform.canHostLocalServer) {
         try {
-          _localStart ??= platform.startLocalServer(_log);
+          _localStart ??= _startLocal();
           local = _localUri ??= await _localStart!;
         } catch (_) {
           _localStart = null; // let "다시 시도" start it again
@@ -102,6 +114,8 @@ class ServerConnection extends ChangeNotifier {
       client = c;
       info = i;
       status = ConnectionStatus.connected;
+      startMessage = null;
+      startFraction = null;
       notifyListeners();
       unawaited(_loadConsolas());
     } catch (e) {

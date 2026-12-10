@@ -581,7 +581,7 @@ class ProjectSession extends ChangeNotifier {
 /// Why a server cannot build with Native AOT, for people.
 String nativeAotUnavailableText(String? reason) => switch (reason) {
   'android' => 'Android 에서는 지원되지 않습니다',
-  'no-sdk' => '.NET SDK(MSBuild)가 없습니다',
+  'no-sdk' => '.NET 11 SDK 를 설치하면 쓸 수 있습니다 (dotnet.microsoft.com)',
   'no-toolchain' => switch (defaultTargetPlatform) {
     TargetPlatform.windows => 'Visual Studio 의 "C++를 사용한 데스크톱 개발" 구성 요소가 필요합니다',
     TargetPlatform.macOS => 'Xcode 명령줄 도구가 필요합니다 (xcode-select --install)',

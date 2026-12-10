@@ -1,11 +1,14 @@
-# Builds the DotPad desktop app for Windows with the .NET 11 SDK embedded.
+# Builds the DotPad desktop app for Windows.
 #
-#   pwsh scripts/build-desktop.ps1          # full SDK
-#   pwsh scripts/build-desktop.ps1 -Slim    # only what DotPad needs (runtime + reference packs)
+#   pwsh scripts/build-desktop.ps1            # without .NET
+#   pwsh scripts/build-desktop.ps1 -Offline   # with the whole .NET 11 SDK inside (works offline, Native AOT ready)
+#
+# Without .NET in the package, the app runs on a .NET 11 installed on the machine, or downloads Microsoft's
+# ASP.NET Core runtime into its own data folder on first start (server\dotnet-runtime.json, written here).
 #
 # Output: dist\DotPad-windows-<arch>.zip
-# Requirements: Flutter (on PATH) with the Windows desktop toolchain (Visual Studio C++ workload).
-param([switch]$Slim, [string]$Channel = "11.0")
+# Requirements: Flutter (on PATH) with the Windows desktop toolchain (Visual Studio C++ workload), and Python 3.
+param([switch]$Offline, [string]$Channel = "11.0")
 $ErrorActionPreference = "Stop"
 
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -40,16 +43,28 @@ if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 Pop-Location
 
 $Bundle = Join-Path $Root "app\build\windows\$Arch\runner\Release"
-Write-Host "==> Embedding .NET SDK and server into $Bundle"
+Write-Host "==> Embedding the server into $Bundle"
 foreach ($d in @("dotnet", "server")) { $p = Join-Path $Bundle $d; if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
-Copy-Item -Recurse $SdkDir (Join-Path $Bundle "dotnet")
 Copy-Item -Recurse $ServerOut (Join-Path $Bundle "server")
-if ($Slim) {
-  foreach ($d in @("sdk", "templates", "sdk-manifests", "metadata")) {
-    $p = Join-Path $Bundle "dotnet\$d"; if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+Get-ChildItem (Join-Path $Bundle "server") -Filter *.pdb | Remove-Item -Force
+# The runtime the app downloads when the machine has no .NET 11: the one this SDK builds against.
+function Get-RuntimeVersion([string]$Name) {
+  $version = $null
+  foreach ($line in (& $Dotnet --list-runtimes)) {
+    if ($line -match "^$([regex]::Escape($Name)) (11\.\S+)") { $version = $Matches[1] }
   }
-  Get-ChildItem (Join-Path $Bundle "dotnet\packs") -Directory |
-    Where-Object { $_.Name -ne "Microsoft.NETCore.App.Ref" } | Remove-Item -Recurse -Force
+  if (-not $version) { throw "no $Name 11 runtime in $SdkDir" }
+  $version
+}
+$Python = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
+& $Python (Join-Path $Root "scripts\runtime-manifest.py") desktop (Join-Path $Bundle "server\dotnet-runtime.json") `
+  --rid $Rid --runtime (Get-RuntimeVersion "Microsoft.NETCore.App") --aspnetcore (Get-RuntimeVersion "Microsoft.AspNetCore.App") `
+  --cache (Join-Path $Root ".dotnet\downloads")
+if ($LASTEXITCODE -ne 0) { throw "runtime manifest failed" }
+if ($Offline) {
+  Write-Host "==> Embedding the .NET SDK"
+  Copy-Item -Recurse $SdkDir (Join-Path $Bundle "dotnet")
+  $Installer = Join-Path $Bundle "dotnet\dotnet-install.ps1"; if (Test-Path $Installer) { Remove-Item -Force $Installer }
 }
 
 $Out = Join-Path $Dist "DotPad-windows-$Arch.zip"

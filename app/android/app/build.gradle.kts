@@ -13,9 +13,10 @@ val keyProperties = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// On-device .NET, prepared by scripts/prepare-android-runtime.sh. The native host goes in as a native library,
-// so the installer extracts it where Android allows executing it; each ABI's runtime archive goes in as an asset,
-// only for the ABIs being built (flutter build apk --target-platform android-arm64 → arm64 only).
+// On-device .NET, prepared by scripts/prepare-android-runtime.sh. The native host and OpenSSL go in as native
+// libraries, so the installer extracts them where Android allows executing them; each ABI's server archive and
+// runtime manifest (the runtime itself is downloaded on first start) go in as assets, only for the ABIs being built
+// (flutter build apk --target-platform android-arm64 → arm64 only).
 val dotnetOut = rootProject.file("dotnet/out")
 val dotnetAbis = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
 val targetPlatforms = (project.findProperty("target-platform") as String?)?.split(",") ?: dotnetAbis.keys.toList()

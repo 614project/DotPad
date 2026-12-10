@@ -3,7 +3,7 @@
 C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로스플랫폼 IDE입니다.
 파일 하나가 곧 프로젝트이며, 별도의 프로젝트 설정이나 패키지 설치 없이 `Ctrl+P` 로 프로젝트를 빠르게 오가며 작업합니다.
 
-- **언어**: C# · F# · VB.NET (.NET 11 SDK 내장)
+- **언어**: C# · F# · VB.NET (.NET 11: 설치된 것을 쓰고, 없으면 처음 실행할 때 내려받음)
 - **편집기**: 문법 강조, 자동 완성(문서 미리 보기 포함), 실시간 문법 검사(물결 밑줄 · 문제 목록, 휴대폰은 코드 화면 아래 문제 막대), 찾기/바꾸기, 괄호·따옴표 자동 닫기
 - **언어 버전 선택**: C# 7.3 ~ 15 / preview, F# 4.6 ~ 11 / preview, VB 14 ~ 17.13
 - **빌드 구성**: 프로젝트마다 Debug / Release, 그리고 .NET Native AOT(네이티브 실행 파일로 빌드해서 실행) 선택
@@ -25,11 +25,23 @@ C#, F#, VB.NET 코드를 바로 써 보고 실행할 수 있는 가벼운 크로
 
 | 실행 환경 | 서버 |
 |---|---|
-| 데스크톱 | 앱 번들에 들어 있는 .NET SDK 와 DotPad.Server 를 앱 시작과 동시에 띄움 (`127.0.0.1` 임의 포트, 앱 종료 시 함께 종료) |
+| 데스크톱 | 앱에 들어 있는 DotPad.Server 를 앱 시작과 동시에 이 컴퓨터의 .NET 11 로 띄움 (`127.0.0.1` 임의 포트, 앱 종료 시 함께 종료) |
 | 웹 | 웹 페이지를 내려준 DotPad 서버를 그대로 사용 |
-| Android | 앱에 들어 있는 Android 용 .NET 11 런타임으로 기기에서 서버를 띄움 (arm64 · x86_64). 원격 서버도 선택 가능 |
+| Android | 처음 실행할 때 내려받은 Android 용 .NET 11 런타임으로 기기에서 서버를 띄움 (arm64 · x86_64). 원격 서버도 선택 가능 |
 
 빠른 시작을 위해 클라이언트는 첫 화면을 그리기 전에 서버 프로세스를 먼저 띄우고, 서버는 `--desktop` 모드에서 약 1초 안에 요청을 받기 시작합니다.
+
+**.NET 은 앱에 들어 있지 않습니다** (앱 크기와 업데이트 크기를 줄이기 위해):
+
+- 데스크톱: 이 컴퓨터에 설치된 .NET 11 (ASP.NET Core 런타임 포함)을 찾아 씁니다 — `DOTNET_ROOT`, PATH 의 `dotnet`,
+  표준 설치 위치(Windows `C:\Program Files\dotnet`, macOS `/usr/local/share/dotnet`, Linux `/usr/share/dotnet`, `/usr/lib/dotnet`, `~/.dotnet` 등).
+  .NET 11 SDK 가 있는 쪽을 먼저 고릅니다 (Native AOT 에 필요).
+- 없으면 처음 실행할 때 Microsoft 공식 배포본(ASP.NET Core 런타임 약 50MB + 참조 어셈블리 8MB)을 내려받아 앱 데이터 폴더의
+  `dotnet` 에 풀어 둡니다 (Linux `~/.local/share/dev.dotpad.dotpad/dotnet`, Windows `%APPDATA%\DotPad\DotPad\dotnet`,
+  macOS `~/Library/Application Support/dev.dotpad.dotpad/dotnet`).
+- Android: 처음 실행할 때 nuget.org 에서 Microsoft 의 Android(bionic)용 .NET 패키지(약 60MB)를 내려받아 앱 내부 저장소에 풉니다.
+  앱을 업데이트해도 .NET 버전이 같으면 그대로 다시 씁니다.
+- 내려받는 동안 위쪽 막대에 진행률이 나오고, 파일마다 SHA-256 을 확인합니다. 끊기면 `다시 시도` 에서 이어 받습니다.
 언어 서비스 예열(warm-up)은 백그라운드에서 진행되며, 예열 뒤 컴파일 + 실행은 보통 0.1~0.3초입니다.
 
 ```
@@ -125,7 +137,7 @@ Windows · Linux 에서는 오른쪽 끝에 최소화 · 최대화 · 닫기 단
 - Debug: 최적화 없이 `DEBUG` · `TRACE` 정의 / Release: 최적화하고 `TRACE` 만 정의
 - Native AOT: 먼저 보통처럼 컴파일해서 오류를 바로 보여 주고, 오류가 없으면 `dotnet publish -p:PublishAot=true` 로
   네이티브 실행 파일을 만들어 실행합니다. 빌드에 몇 초 걸리고, 처음 한 번은 NuGet 에서 컴파일러 패키지를 내려받습니다.
-  필요한 것: .NET SDK(데스크톱 번들에 포함) + 네이티브 도구 — Linux 는 `clang`(또는 `gcc`)과 `zlib1g-dev`,
+  필요한 것: .NET 11 SDK(설치하거나 `--offline` 빌드) + 네이티브 도구 — Linux 는 `clang`(또는 `gcc`)과 `zlib1g-dev`,
   macOS 는 Xcode 명령줄 도구, Windows 는 Visual Studio 의 "C++를 사용한 데스크톱 개발". Android 에서는 쓸 수 없습니다.
   F# 의 `printf` 계열은 리플렉션을 써서 Native AOT 에서 동작하지 않을 수 있습니다 (`Console.WriteLine`, 보간 문자열 권장).
 
@@ -144,28 +156,30 @@ Windows · Linux 에서는 오른쪽 끝에 최소화 · 최대화 · 닫기 단
 
 ## 빌드
 
-필요한 것: [Flutter](https://flutter.dev) 3.50 이상, (서버 개발 시) .NET 11 SDK.
-데스크톱 빌드 스크립트는 .NET SDK 를 자동으로 내려받아 앱에 넣습니다.
+필요한 것: [Flutter](https://flutter.dev) 3.50 이상, Python 3, (서버 개발 시) .NET 11 SDK.
+데스크톱 빌드 스크립트는 서버를 빌드할 .NET SDK 를 자동으로 내려받습니다.
 
 ### 데스크톱
 
 ```bash
-scripts/build-desktop.sh --slim        # Linux / macOS → dist/DotPad-linux-x64.tar.gz, dist/DotPad-macos-arm64.zip
-pwsh scripts/build-desktop.ps1 -Slim   # Windows       → dist\DotPad-windows-x64.zip
+scripts/build-desktop.sh               # Linux / macOS → dist/DotPad-linux-x64.tar.gz, dist/DotPad-macos-arm64.zip
+pwsh scripts/build-desktop.ps1         # Windows       → dist\DotPad-windows-x64.zip
 ```
 
-`--slim` 은 DotPad 에 필요한 것(런타임 + 참조 어셈블리)만 남기고 MSBuild · 템플릿 등을 뺍니다(Linux 기준 약 120MB 압축).
-이 경우 Native AOT 는 쓸 수 없습니다. 빼지 않으면(릴리스 기본값) 앱 안의 `dotnet` 폴더를 일반 .NET SDK 로도 쓸 수 있습니다.
+.NET 없이 앱과 서버만 묶습니다 (Linux 기준 약 70MB 압축). 내려받을 런타임 목록과 해시는 `server/dotnet-runtime.json`
+(`scripts/runtime-manifest.py` 가 생성). 인터넷 없이 쓸 패키지가 필요하면 `--offline`(Windows `-Offline`)으로 .NET 11 SDK 전체를
+넣습니다 (약 260MB, Native AOT 바로 사용 가능).
 
 개발 중에는 서버를 빌드해 두면(`dotnet build server/DotPad.slnx`) `flutter run -d linux|macos|windows` 로 실행한 앱이
 `server/DotPad.Server/bin/` 의 서버와 PATH 의 `dotnet` 을 찾아 사용합니다.
 
 ### Android
 
-Android 앱에는 .NET 11 이 들어 있어서 인터넷 없이 기기에서 바로 컴파일 · 실행합니다.
+Android 앱은 기기에서 .NET 11 로 바로 컴파일 · 실행합니다 (처음 한 번만 .NET 을 내려받고, 그 뒤로는 인터넷 없이).
 
-- 런타임: Microsoft 가 배포하는 Android(bionic)용 CoreCLR (`Microsoft.NETCore.App.Runtime.linux-bionic-*`) + ASP.NET Core + 참조 어셈블리 + DotPad.Server,
-  그리고 NDK 로 빌드한 OpenSSL. 처음 실행할 때 앱 내부 저장소에 풀립니다 (약 300MB, 한 번만).
+- APK 에 들어 있는 것: DotPad.Server(Roslyn · F# 컴파일러), 네이티브 호스트, NDK 로 빌드한 OpenSSL, 내려받을 런타임 목록.
+- 내려받는 것: Microsoft 가 배포하는 Android(bionic)용 CoreCLR (`Microsoft.NETCore.App.Runtime.linux-bionic-*`) + ASP.NET Core +
+  참조 어셈블리 (nuget.org, 약 60MB → 내부 저장소에 약 150MB). 앱 업데이트 뒤에도 같은 버전이면 그대로 씁니다.
 - Android 는 앱 데이터 폴더의 파일을 실행하지 못하게 하므로, `dotnet exec` 역할을 하는 작은 네이티브 호스트
   (`app/android/dotnet/dotpadhost.c`)를 `libdotpadhost.so` 로 넣어 네이티브 라이브러리 폴더에서 실행합니다.
 - .NET 이 32비트 ARM 용 런타임을 제공하지 않으므로 `armeabi-v7a` 기기에서는 원격 서버(설정)를 사용합니다.

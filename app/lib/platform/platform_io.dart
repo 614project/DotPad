@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/language.dart';
 import '../core/project.dart';
 import '../services/project_store.dart';
+import 'runtime_installer.dart';
 
 Future<ProjectStore> createProjectStore(SharedPreferences prefs) async {
   final override = Platform.environment['DOTPAD_PROJECTS'];
@@ -121,7 +123,8 @@ class FileProjectStore implements ProjectStore {
   }
 }
 
-/// Desktop apps bundle the .NET SDK; the Android app bundles the .NET runtime for arm64 and x86_64 devices.
+/// Desktop apps run DotPad.Server on an installed .NET 11, or download one; the Android app downloads the .NET
+/// runtime for arm64 and x86_64 devices.
 bool get canHostLocalServer => Platform.isWindows || Platform.isLinux || Platform.isMacOS || Platform.isAndroid;
 
 bool get isMobilePlatform => Platform.isAndroid || Platform.isIOS;
@@ -130,16 +133,15 @@ Uri? get defaultServerUri => null;
 
 Process? _server;
 
-/// Starts the embedded DotPad.Server (bundled .NET + server assembly) and returns its base URL.
-Future<Uri> startLocalServer(void Function(String line) log) async {
-  final layout = Platform.isAndroid ? await _androidServer() : _findServer();
+/// Starts DotPad.Server on the local .NET and returns its base URL. A first start may download .NET first;
+/// [progress] follows that.
+Future<Uri> startLocalServer(void Function(String line) log, {RuntimeProgress? progress}) async {
+  final report = progress ?? (_, _) {};
+  final layout = Platform.isAndroid ? await _androidServer(report) : await _desktopServer(log, report);
   if (layout == null) {
-    throw StateError(
-      Platform.isAndroid
-          ? '이 기기에서는 내장 .NET 을 실행할 수 없습니다 (64비트 ARM · x86_64 기기만 지원). 설정에서 원격 DotPad 서버를 지정하세요.'
-          : '내장 .NET SDK 를 찾을 수 없습니다. (dotnet/ 및 server/ 폴더가 앱과 함께 있어야 합니다)',
-    );
+    throw StateError('이 기기에서는 .NET 을 실행할 수 없습니다 (64비트 ARM · x86_64 기기만 지원). 설정에서 원격 DotPad 서버를 지정하세요.');
   }
+  report('.NET 시작 중…', null);
   final env = <String, String>{
     ...layout.environment,
     'DOTNET_CLI_TELEMETRY_OPTOUT': '1',
@@ -199,22 +201,43 @@ class _ServerLayout {
   final Map<String, String> environment;
 }
 
+/// Installs [manifest] into [root] unless it is there, turning failures into a message for the user.
+Future<void> _ensureRuntime(RuntimeManifest manifest, String root, RuntimeProgress progress) async {
+  try {
+    await RuntimeInstaller(manifest, root).ensure(progress);
+  } on SocketException catch (e) {
+    throw StateError('.NET ${manifest.version} 을 내려받지 못했습니다 (${e.message}). 인터넷 연결을 확인하고 다시 시도하세요.');
+  } on HttpException catch (e) {
+    throw StateError('.NET ${manifest.version} 을 내려받지 못했습니다 (${e.message}). 잠시 뒤 다시 시도하세요.');
+  } on TimeoutException {
+    throw StateError('.NET ${manifest.version} 을 내려받는 중 연결이 끊겼습니다. 다시 시도하면 이어서 받습니다.');
+  }
+}
+
 const _runtimeChannel = MethodChannel('dotpad/runtime');
 
-/// Unpacks the bundled runtime on first start (MainActivity.kt) and describes how to launch the server.
-Future<_ServerLayout?> _androidServer() async {
+/// Unpacks the server on first start of each app version (MainActivity.kt) and downloads the .NET runtime it runs
+/// on the first time (kept across app updates).
+Future<_ServerLayout?> _androidServer(RuntimeProgress progress) async {
   final info = await _runtimeChannel.invokeMapMethod<String, String>('prepare');
   if (info == null) return null;
+  final manifest = RuntimeManifest.parse(info['manifest']!);
+  final root = info['dotnetRoot']!;
+  await _ensureRuntime(manifest, root, progress);
+  // Versions that shipped the runtime kept the server inside it.
+  final legacyServer = Directory(p.join(root, 'server'));
+  if (await legacyServer.exists()) await legacyServer.delete(recursive: true);
   final host = info['host']!;
+  final framework = p.join(root, 'shared', 'Microsoft.NETCore.App', manifest.version);
   return _ServerLayout(
     host,
     info['server']!,
-    info['dotnetRoot']!,
+    root,
     exec: true,
     environment: {
       'DOTPAD_DOTNET_HOST': host,
-      // OpenSSL (libssl.so / libcrypto.so) ships next to the runtime libraries.
-      'LD_LIBRARY_PATH': info['libraryPath']!,
+      // OpenSSL (libssl.so / libcrypto.so) ships in the app's native library folder.
+      'LD_LIBRARY_PATH': '$framework:${info['libraryDir']}',
       'TMPDIR': info['tmp']!,
       'HOME': info['home']!,
       'DOTNET_SYSTEM_GLOBALIZATION_INVARIANT': '1',
@@ -222,43 +245,155 @@ Future<_ServerLayout?> _androidServer() async {
   );
 }
 
-_ServerLayout? _findServer() {
-  final exe = Platform.isWindows ? 'dotnet.exe' : 'dotnet';
-  final envDll = Platform.environment['DOTPAD_SERVER'];
-  final envRoot = Platform.environment['DOTPAD_DOTNET_ROOT'];
+String get _dotnetExe => Platform.isWindows ? 'dotnet.exe' : 'dotnet';
 
+/// The server comes with the app; .NET is an installed one when it fits, else one the app downloads.
+Future<_ServerLayout> _desktopServer(void Function(String line) log, RuntimeProgress progress) async {
+  final (dll, bundledDotnet) =
+      _findServerDll() ?? (throw StateError('DotPad 서버를 찾을 수 없습니다. (server/ 폴더가 앱과 함께 있어야 합니다)'));
+  final needs = _requiredFrameworks(dll);
+  final installed = findDotnet(needs, preferred: [?Platform.environment['DOTPAD_DOTNET_ROOT'], ?bundledDotnet]);
+  if (installed != null) {
+    log('.NET: $installed');
+    return _ServerLayout(p.join(installed, _dotnetExe), dll, installed);
+  }
+  final manifestFile = File(p.join(p.dirname(dll), 'dotnet-runtime.json'));
+  if (!await manifestFile.exists()) {
+    throw StateError('.NET ${needs.values.firstOrNull ?? ''} 을 찾을 수 없습니다. .NET SDK 를 설치하거나 DOTNET_ROOT 를 지정하세요.');
+  }
+  final manifest = RuntimeManifest.parse(await manifestFile.readAsString());
+  final root = p.join((await getApplicationSupportDirectory()).path, 'dotnet');
+  await _ensureRuntime(manifest, root, progress);
+  log('.NET: $root');
+  return _ServerLayout(p.join(root, _dotnetExe), dll, root);
+}
+
+/// DotPad.Server.dll, and the .NET folder shipped next to it, if any.
+(String, String?)? _findServerDll() {
+  final envDll = Platform.environment['DOTPAD_SERVER'];
   // 1. Bundled next to the executable (Windows/Linux) or in the app's Resources (macOS).
   final exeDir = p.dirname(Platform.resolvedExecutable);
-  final bundleDirs = [exeDir, p.normalize(p.join(exeDir, '..', 'Resources')), p.join(exeDir, 'data')];
-  for (final dir in bundleDirs) {
-    final host = p.join(dir, 'dotnet', exe);
+  for (final dir in [exeDir, p.normalize(p.join(exeDir, '..', 'Resources')), p.join(exeDir, 'data')]) {
     final dll = envDll ?? p.join(dir, 'server', 'DotPad.Server.dll');
-    if (File(host).existsSync() && File(dll).existsSync()) return _ServerLayout(host, dll, p.join(dir, 'dotnet'));
-  }
-
-  // 2. Development checkout: server built from ../server, dotnet from DOTPAD_DOTNET_ROOT, DOTNET_ROOT or PATH.
-  String? dll = envDll;
-  if (dll == null) {
-    for (var dir = Directory.current.absolute; ; dir = dir.parent) {
-      for (final config in ['Release', 'Debug']) {
-        final candidate = p.join(dir.path, 'server', 'DotPad.Server', 'bin', config, 'net11.0', 'DotPad.Server.dll');
-        if (File(candidate).existsSync()) {
-          dll = candidate;
-          break;
-        }
-      }
-      if (dll != null || dir.parent.path == dir.path) break;
+    if (File(dll).existsSync()) {
+      final bundled = p.join(dir, 'dotnet');
+      return (dll, File(p.join(bundled, _dotnetExe)).existsSync() ? bundled : null);
     }
   }
-  if (dll == null) return null;
+  if (envDll != null) return null;
+  // 2. Development checkout: the server built from ../server.
+  for (var dir = Directory.current.absolute; ; dir = dir.parent) {
+    for (final config in ['Release', 'Debug']) {
+      final candidate = p.join(dir.path, 'server', 'DotPad.Server', 'bin', config, 'net11.0', 'DotPad.Server.dll');
+      if (File(candidate).existsSync()) return (candidate, null);
+    }
+    if (dir.parent.path == dir.path) return null;
+  }
+}
 
-  for (final root in [envRoot, Platform.environment['DOTNET_ROOT']]) {
-    if (root != null && File(p.join(root, exe)).existsSync()) return _ServerLayout(p.join(root, exe), dll, root);
+/// The shared frameworks (name → version) the server's runtimeconfig.json asks for.
+Map<String, String> _requiredFrameworks(String dll) {
+  try {
+    final config = jsonDecode(File(p.setExtension(dll, '.runtimeconfig.json')).readAsStringSync()) as Map;
+    final options = config['runtimeOptions'] as Map;
+    final list = [?options['framework'], ...?(options['frameworks'] as List?)];
+    return {for (final f in list.cast<Map>()) f['name'] as String: f['version'] as String};
+  } catch (_) {
+    return const {'Microsoft.NETCore.App': '11.0.0', 'Microsoft.AspNetCore.App': '11.0.0'};
   }
-  final pathDirs = (Platform.environment['PATH'] ?? '').split(Platform.isWindows ? ';' : ':');
-  for (final dir in pathDirs) {
-    final host = p.join(dir, exe);
-    if (dir.isNotEmpty && File(host).existsSync()) return _ServerLayout(host, dll, null);
+}
+
+/// A .NET installation on this machine that has every framework in [needs] (same major.minor, same or later
+/// patch). One with the matching SDK wins, since Native AOT needs it. [preferred] folders are tried first.
+String? findDotnet(Map<String, String> needs, {List<String> preferred = const []}) {
+  final candidates = <String>[...preferred];
+  void add(String? dir) {
+    if (dir != null && dir.isNotEmpty) candidates.add(p.normalize(dir));
   }
-  return null;
+
+  final env = Platform.environment;
+  add(env['DOTNET_ROOT']);
+  for (final dir in (env['PATH'] ?? '').split(Platform.isWindows ? ';' : ':')) {
+    final exe = File(p.join(dir, _dotnetExe));
+    if (dir.isNotEmpty && exe.existsSync()) {
+      try {
+        add(p.dirname(exe.resolveSymbolicLinksSync())); // /usr/bin/dotnet → /usr/lib/dotnet/dotnet
+      } catch (_) {}
+    }
+  }
+  final home = env['HOME'] ?? env['USERPROFILE'] ?? '';
+  if (Platform.isWindows) {
+    add(env['ProgramFiles'] == null ? null : p.join(env['ProgramFiles']!, 'dotnet'));
+    add(env['LOCALAPPDATA'] == null ? null : p.join(env['LOCALAPPDATA']!, 'Microsoft', 'dotnet'));
+  } else {
+    for (final file in ['/etc/dotnet/install_location', '/etc/dotnet/install_location_${_archName()}']) {
+      try {
+        add(File(file).readAsLinesSync().firstWhere((l) => l.trim().isNotEmpty).trim());
+      } catch (_) {}
+    }
+    if (Platform.isMacOS) {
+      add('/usr/local/share/dotnet');
+      add('/opt/homebrew/opt/dotnet/libexec');
+      add('/usr/local/opt/dotnet/libexec');
+    } else {
+      for (final dir in [
+        '/usr/share/dotnet',
+        '/usr/lib/dotnet',
+        '/usr/lib64/dotnet',
+        '/usr/local/share/dotnet',
+        '/opt/dotnet',
+      ]) {
+        add(dir);
+      }
+    }
+  }
+  if (home.isNotEmpty) add(p.join(home, '.dotnet'));
+
+  final major = needs.values.firstOrNull?.split('.').first;
+  String? fallback;
+  for (final root in candidates.toSet()) {
+    if (!File(p.join(root, _dotnetExe)).existsSync()) continue;
+    if (!needs.entries.every((need) => _hasFramework(root, need.key, need.value))) continue;
+    if (major != null && _hasSdk(root, major)) return root;
+    fallback ??= root;
+  }
+  return fallback;
+}
+
+String _archName() => switch (Abi.current()) {
+  Abi.linuxArm64 || Abi.macosArm64 => 'arm64',
+  _ => 'x64',
+};
+
+bool _hasFramework(String root, String name, String version) {
+  final want = _versionParts(version);
+  if (want == null) return false;
+  try {
+    return Directory(p.join(root, 'shared', name)).listSync().any((e) {
+      final have = _versionParts(p.basename(e.path));
+      return e is Directory &&
+          have != null &&
+          have.$1 == want.$1 &&
+          have.$2 == want.$2 &&
+          have.$3 >= want.$3 &&
+          File(p.join(e.path, '$name.deps.json')).existsSync();
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _hasSdk(String root, String major) {
+  try {
+    return Directory(p.join(root, 'sdk')).listSync().any((e) => p.basename(e.path).startsWith('$major.'));
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 11.0.2 → (11, 0, 2); prereleases (11.0.0-rc.1) count as their release.
+(int, int, int)? _versionParts(String version) {
+  final m = RegExp(r'^(\d+)\.(\d+)\.(\d+)').firstMatch(version);
+  if (m == null) return null;
+  return (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
 }

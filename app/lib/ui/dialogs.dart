@@ -453,7 +453,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       child: Text(switch (widget.connection.status) {
                         ConnectionStatus.connected =>
                           '${widget.connection.description} · .NET ${info?.runtimeVersion}${info?.sdkVersion != null ? ' (SDK ${info!.sdkVersion})' : ''}',
-                        ConnectionStatus.starting => '연결 중…',
+                        ConnectionStatus.starting => widget.connection.startMessage ?? '연결 중…',
                         _ => widget.connection.error ?? '연결 안 됨',
                       }, style: TextStyle(fontSize: 12, color: c.textMuted)),
                     ),

@@ -9,8 +9,10 @@ bool get canHostLocalServer => false;
 
 bool get isMobilePlatform => false;
 
-Future<Uri> startLocalServer(void Function(String line) log) =>
-    Future.error(UnsupportedError('The embedded compiler is not available in the browser.'));
+Future<Uri> startLocalServer(
+  void Function(String line) log, {
+  void Function(String message, double? fraction)? progress,
+}) => Future.error(UnsupportedError('The embedded compiler is not available in the browser.'));
 
 Future<void> stopLocalServer() async {}
 

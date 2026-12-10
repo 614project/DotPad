@@ -945,13 +945,21 @@ class _ConnectionChip extends StatelessWidget {
       ConnectionStatus.connected => (c.success, '.NET ${connection.info?.runtimeVersion ?? ''}'),
       ConnectionStatus.starting => (
         c.warning,
-        connection.isLocal || platform.canHostLocalServer ? '.NET 시작 중…' : '연결 중…',
+        switch ((connection.startMessage, connection.startFraction)) {
+          (_, final double f) => '.NET 내려받는 중 ${(f * 100).floor()}%',
+          (final String m, _) when m.contains('설치') => '.NET 설치 중…',
+          _ => connection.isLocal || platform.canHostLocalServer ? '.NET 시작 중…' : '연결 중…',
+        },
       ),
       ConnectionStatus.error => (c.error, '오프라인'),
       ConnectionStatus.idle => (c.textFaint, '대기'),
     };
     return Tooltip(
-      message: connection.status == ConnectionStatus.connected ? connection.description : (connection.error ?? text),
+      message: switch (connection.status) {
+        ConnectionStatus.connected => connection.description,
+        ConnectionStatus.starting => connection.startMessage ?? text,
+        _ => connection.error ?? text,
+      },
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Builds the DotPad desktop app for Linux or macOS with the .NET 11 SDK embedded.
+# Builds the DotPad desktop app for Linux or macOS.
 #
-#   scripts/build-desktop.sh            # current OS / architecture
-#   scripts/build-desktop.sh --slim     # embed only what DotPad needs (runtime + reference packs)
+#   scripts/build-desktop.sh            # current OS / architecture, without .NET
+#   scripts/build-desktop.sh --offline  # with the whole .NET 11 SDK inside (works offline, Native AOT ready)
+#
+# Without .NET in the package, the app runs on a .NET 11 installed on the machine, or downloads Microsoft's
+# ASP.NET Core runtime into its own data folder on first start (server/dotnet-runtime.json, written here).
 #
 # Output: dist/DotPad-<os>-<arch>.tar.gz (Linux) or dist/DotPad-macos-<arch>.zip (macOS)
-# Requirements: Flutter (on PATH) and curl. The .NET SDK is downloaded automatically.
+# Requirements: Flutter (on PATH), curl and python3. The .NET SDK that builds the server is downloaded automatically.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOTNET_CHANNEL="${DOTNET_CHANNEL:-11.0}"
-SLIM=0
+OFFLINE=0
 for arg in "$@"; do
   case "$arg" in
-    --slim) SLIM=1 ;;
+    --offline) OFFLINE=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -60,15 +63,19 @@ else
   TARGET="$BUNDLE/Contents/Resources"
 fi
 
-echo "==> Embedding .NET SDK and server into $TARGET"
+echo "==> Embedding the server into $TARGET"
 rm -rf "$TARGET/dotnet" "$TARGET/server"
-cp -R "$SDK_DIR" "$TARGET/dotnet"
-rm -f "$TARGET/dotnet/dotnet-install.sh"
 cp -R "$DIST/server-$RID" "$TARGET/server"
-if [ "$SLIM" = 1 ]; then
-  # DotPad compiles in-process with Roslyn / FCS, so MSBuild, templates and other packs are optional.
-  rm -rf "$TARGET/dotnet/sdk" "$TARGET/dotnet/templates" "$TARGET/dotnet/sdk-manifests" "$TARGET/dotnet/metadata"
-  find "$TARGET/dotnet/packs" -mindepth 1 -maxdepth 1 ! -name 'Microsoft.NETCore.App.Ref' -exec rm -rf {} +
+rm -f "$TARGET"/server/*.pdb
+# The runtime the app downloads when the machine has no .NET 11: the one this SDK builds against.
+runtime_version() { "$SDK_DIR/dotnet" --list-runtimes | awk -v n="$1" '$1 == n && $2 ~ /^11\./ { v = $2 } END { print v }'; }
+python3 "$ROOT/scripts/runtime-manifest.py" desktop "$TARGET/server/dotnet-runtime.json" --rid "$RID" \
+  --runtime "$(runtime_version Microsoft.NETCore.App)" --aspnetcore "$(runtime_version Microsoft.AspNetCore.App)" \
+  --cache "$ROOT/.dotnet/downloads"
+if [ "$OFFLINE" = 1 ]; then
+  echo "==> Embedding the .NET SDK"
+  cp -R "$SDK_DIR" "$TARGET/dotnet"
+  rm -f "$TARGET/dotnet/dotnet-install.sh"
 fi
 
 if [ "$OS" = linux ]; then
